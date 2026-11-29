@@ -1,6 +1,6 @@
 import pytest
 
-from argpart.evaluate import evaluate, item_f1, task1_scores, task2_scores
+from argpart.evaluate import SubmissionError, evaluate, item_f1, task1_scores, task2_scores
 
 
 def test_task1_perfect():
@@ -9,8 +9,8 @@ def test_task1_perfect():
 
 
 def test_task1_always_yes_on_imbalanced_data():
-    # 8 "yes", 2 "no", sistemul spune mereu "yes":
-    # acuratețe 0.8, dar F1(no) = 0 și F1(yes) = 2*0.8*1/1.8 ≈ 0.889 → macro ≈ 0.444
+    # 8 "yes", 2 "no", the system always answers "yes":
+    # accuracy 0.8, but F1(no) = 0 and F1(yes) = 2*0.8*1/1.8 ≈ 0.889 → macro ≈ 0.444
     gold = ["yes"] * 8 + ["no"] * 2
     s = task1_scores(gold, ["yes"] * 10)
     assert s["accuracy"] == pytest.approx(0.8)
@@ -45,3 +45,21 @@ def test_official_example_and_missing_prediction():
     assert s["missing"] == 1
     assert s["task1"]["accuracy"] == 0.5
     assert s["task2"]["strict_accuracy"] == 0.5
+
+
+def test_names_case_insensitive():
+    s = task2_scores([["Bob", "Dan"]], [["bob", "DAN"]])
+    assert s["strict_accuracy"] == 1.0
+
+
+def test_unknown_or_duplicate_ids_rejected():
+    gold = [{"id": "a", "binary": "no", "multi_label": []}]
+    with pytest.raises(SubmissionError):
+        evaluate(gold, [{"id": "b", "binary": "no"}])
+    with pytest.raises(SubmissionError):
+        evaluate(gold, [{"id": "a", "binary": "no"}, {"id": "a", "binary": "yes"}])
+
+
+def test_empty_list_is_valid_answer():
+    s = task2_scores([[]], [[]])
+    assert s["strict_accuracy"] == 1.0 and s["item_f1"] == 1.0

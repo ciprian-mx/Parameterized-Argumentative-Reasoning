@@ -1,10 +1,10 @@
-"""Metricile PART.
+"""PART metrics (as described on argpart.github.io).
 
-Task 1 (binary):      macro-F1 pe "yes"/"no" (metrica principală) + acuratețe.
-Task 2 (multi-label): strict accuracy (mulțimea prezisă == mulțimea gold; metrica principală)
-                      + F1 mediu pe itemi.
+Task 1 (binary):      macro-F1 over "yes"/"no" (primary) + accuracy.
+Task 2 (multi-label): strict accuracy (predicted set == gold set; primary)
+                      + F1 averaged over items.
 
-Rulare:
+Usage:
     python -m argpart.evaluate --gold data/raw/train.jsonl --pred runs/<run>/predictions.jsonl
 """
 from __future__ import annotations
@@ -24,7 +24,7 @@ def load_jsonl(path: str | Path) -> list[dict]:
 
 
 def _norm_label(x) -> str:
-    """Normalizează un răspuns binar; orice altceva decât yes/no devine 'invalid' (deci greșit)."""
+    """Normalize a binary answer; anything other than yes/no becomes 'invalid' (counted as wrong)."""
     if not isinstance(x, str):
         return "invalid"
     x = x.strip().lower()
@@ -32,9 +32,10 @@ def _norm_label(x) -> str:
 
 
 def _norm_names(xs) -> set[str]:
+    """Names are compared case-insensitively (official rule: capitalization does not matter)."""
     if not isinstance(xs, (list, tuple)):
         return set()
-    return {str(x).strip() for x in xs}
+    return {" ".join(str(x).split()).lower() for x in xs}
 
 
 def task1_scores(gold: list[str], pred: list) -> dict:
@@ -66,8 +67,24 @@ def task2_scores(gold: list[list[str]], pred: list) -> dict:
     }
 
 
-def evaluate(gold_rows: list[dict], pred_rows: list[dict]) -> dict:
-    """Aliniază după `id`. Un item fără predicție contează ca greșit."""
+class SubmissionError(ValueError):
+    pass
+
+
+def check_ids(gold_rows: list[dict], pred_rows: list[dict]) -> None:
+    """Official rule: a file with unknown or duplicate ids is rejected."""
+    ids = [r.get("id") for r in pred_rows]
+    dup = {i for i in ids if ids.count(i) > 1} if len(ids) != len(set(ids)) else set()
+    unknown = set(ids) - {r["id"] for r in gold_rows}
+    if dup or unknown:
+        raise SubmissionError(f"duplicate ids: {sorted(dup)[:5]}; unknown ids: {sorted(unknown)[:5]}")
+
+
+def evaluate(gold_rows: list[dict], pred_rows: list[dict], strict_ids: bool = True) -> dict:
+    """Aligned by `id`. A missing item counts as wrong; unknown or duplicate ids raise
+    SubmissionError (as in the official evaluation)."""
+    if strict_ids:
+        check_ids(gold_rows, pred_rows)
     preds = {r["id"]: r for r in pred_rows}
     missing = [r["id"] for r in gold_rows if r["id"] not in preds]
     out = {"n": len(gold_rows), "missing": len(missing)}
@@ -85,10 +102,10 @@ def evaluate(gold_rows: list[dict], pred_rows: list[dict]) -> dict:
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Evaluare PART")
+    ap = argparse.ArgumentParser(description="PART evaluation")
     ap.add_argument("--gold", required=True)
     ap.add_argument("--pred", required=True)
-    ap.add_argument("--out", help="opțional: scrie scorurile în acest fișier JSON")
+    ap.add_argument("--out", help="optional: write the scores to this JSON file")
     args = ap.parse_args()
     scores = evaluate(load_jsonl(args.gold), load_jsonl(args.pred))
     print(json.dumps(scores, indent=2))

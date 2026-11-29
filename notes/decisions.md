@@ -1,0 +1,43 @@
+# Design decisions
+
+Each decision comes with its rationale; the text is meant for the *System description* section of the paper.
+
+## D1 · Semantics: grounded, computed as a fixed point
+
+- Witnesses are arguments; "X says that Y is ⟨phrase⟩" is an attack X → Y (Dung, 1995).
+- Labelling: IN if every attacker is OUT; OUT if at least one attacker is IN; UNDEC otherwise.
+- Computed iteratively until a fixed point is reached, without recursion: independent of depth (tested on a 2,001-witness chain) and guaranteed to terminate on cyclic graphs.
+- **Why grounded:** the PART graphs (chains and stars of chains, no cycles) have a single complete extension, so grounded, preferred and stable semantics coincide. Grounded is the cheapest to compute and the only one that stays unique on cyclic graphs.
+
+## D2 · UNDEC means "not believed"
+
+- The rule in the prompt: a witness is believed *unless* there is believable testimony against them. An undecided witness is not believed with certainty, so it is treated as not believed.
+- UNDEC only occurs on cycles. The official data has no cycles, so a cycle signals an extraction error (flag `cycle`).
+
+## D3 · The attack phrase is read from the rule
+
+- The parser does not use a fixed lexicon of attack words. It extracts the phrase from the rule ("…testimony that they are ⟨phrase⟩") and treats as attacks exactly the testimonies "⟨witness⟩ is ⟨phrase⟩".
+- Advantage: works with unseen phrases as long as the rule template stays the same.
+- Limitation: breaks if the template changes or a puzzle uses several phrases. These cases raise flags (`no_rule_phrase`, `other_is`, `unparsed_lines`).
+
+## D4 · Fallback when the queried witness cannot be identified
+
+- No match: answer "no", the majority class in train (62.5%). Flag `query_not_found`.
+- Several matches: "yes" only if every witness who made the statement is believed. Flag `query_ambiguous`.
+- Neither case occurs in train or dev.
+
+## D5 · Flags instead of errors
+
+- The pipeline never stops on an unclear case: it produces an answer and marks the puzzle (`runs/<run>/flags.jsonl`).
+- Flagged puzzles will be routed to the LLM extractor (A4) and counted separately in the error analysis.
+
+## D6 · Evaluation follows the official rules
+
+- Names are compared case-insensitively (official rule); repeated whitespace is normalized.
+- A missing item or an invalid answer counts as wrong; unknown or duplicate ids reject the file.
+- Task 1: macro-F1 over "yes"/"no" (scikit-learn, `average="macro"`). Task 2: strict accuracy on sets + item F1 averaged over items.
+
+## D7 · Fixed, stratified dev split
+
+- 298 puzzles (~10%), stratified by shape × depth bucket × label, seed 13. P(yes): 0.372 on dev, 0.375 on train.
+- The ids are tracked in git (`configs/splits/dev_ids.txt`); the script refuses to regenerate the split if the file exists.
