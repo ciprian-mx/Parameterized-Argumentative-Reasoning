@@ -1,0 +1,47 @@
+import pytest
+
+from argpart.evaluate import evaluate, item_f1, task1_scores, task2_scores
+
+
+def test_task1_perfect():
+    s = task1_scores(["yes", "no", "no"], ["yes", "no", "no"])
+    assert s["macro_f1"] == 1.0 and s["accuracy"] == 1.0
+
+
+def test_task1_always_yes_on_imbalanced_data():
+    # 8 "yes", 2 "no", sistemul spune mereu "yes":
+    # acuratețe 0.8, dar F1(no) = 0 și F1(yes) = 2*0.8*1/1.8 ≈ 0.889 → macro ≈ 0.444
+    gold = ["yes"] * 8 + ["no"] * 2
+    s = task1_scores(gold, ["yes"] * 10)
+    assert s["accuracy"] == pytest.approx(0.8)
+    assert s["macro_f1"] == pytest.approx(0.4444, abs=1e-3)
+
+
+def test_task1_invalid_counts_as_wrong():
+    s = task1_scores(["yes", "no"], ["Yes ", "maybe"])
+    assert s["accuracy"] == 0.5
+
+
+def test_item_f1():
+    assert item_f1({"Bob", "Dan"}, {"Bob", "Dan"}) == 1.0
+    assert item_f1({"Bob", "Dan"}, {"Bob"}) == pytest.approx(2 / 3)
+    assert item_f1({"Bob"}, {"Alice"}) == 0.0
+    assert item_f1(set(), set()) == 1.0
+
+
+def test_task2_strict_ignores_order():
+    s = task2_scores([["Bob", "Dan"], ["Bob", "Dan"]], [["Dan", "Bob"], ["Bob"]])
+    assert s["strict_accuracy"] == 0.5
+    assert s["item_f1"] == pytest.approx((1 + 2 / 3) / 2)
+
+
+def test_official_example_and_missing_prediction():
+    gold = [
+        {"id": "ex", "binary": "no", "multi_label": ["Bob", "Dan"]},
+        {"id": "lipsa", "binary": "yes", "multi_label": ["Eve"]},
+    ]
+    pred = [{"id": "ex", "binary": "no", "multi_label": ["Dan", "Bob"]}]
+    s = evaluate(gold, pred)
+    assert s["missing"] == 1
+    assert s["task1"]["accuracy"] == 0.5
+    assert s["task2"]["strict_accuracy"] == 0.5

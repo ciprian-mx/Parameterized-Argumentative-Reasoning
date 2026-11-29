@@ -1,0 +1,6 @@
+data/
+runs/*
+!runs/results.csv
+__pycache__/
+.venv/
+*.safetensors

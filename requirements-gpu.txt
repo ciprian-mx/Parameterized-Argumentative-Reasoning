@@ -1,0 +1,8 @@
+# Se instalează peste requirements.txt: pip install -r requirements.txt -r requirements-gpu.txt
+torch
+transformers>=4.51
+accelerate
+peft
+trl
+bitsandbytes
+vllm
