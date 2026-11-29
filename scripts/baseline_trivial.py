@@ -10,8 +10,6 @@ from pathlib import Path
 
 from argpart.evaluate import evaluate, load_jsonl
 
-# Prima variantă de extragere a numelor; o rafinezi în parserul din A3,
-# după ce vezi în date cum sunt scrise exact numele.
 WITNESS_RE = re.compile(r"Witness ([A-Z][\w'\-]*) says")
 
 
