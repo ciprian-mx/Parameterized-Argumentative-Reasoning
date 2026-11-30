@@ -28,10 +28,15 @@ def _sampling_params(schema: dict, max_tokens: int):
 class VLLMEngine:
     """Greedy, schema-constrained chat generation; thinking disabled (Qwen3/3.5)."""
 
-    def __init__(self, model: str, max_model_len: int = 4096, max_tokens: int = 64, seed: int = 0):
+    def __init__(self, model: str, max_model_len: int = 4096, max_tokens: int = 64, seed: int = 0,
+                 max_num_seqs: int = 128, gpu_memory_utilization: float = 0.85):
+        """`max_num_seqs`: concurrent sequences. Hybrid models (Qwen3.5: Gated DeltaNet)
+        need one state-cache block per sequence; vLLM's default (256) can exceed what
+        fits next to the weights on a 24 GB L4, and the engine then refuses to start."""
         from vllm import LLM
         base = dict(model=model, dtype="auto", max_model_len=max_model_len,
-                    gpu_memory_utilization=0.85, enable_prefix_caching=True, seed=seed)
+                    gpu_memory_utilization=gpu_memory_utilization, max_num_seqs=max_num_seqs,
+                    enable_prefix_caching=True, seed=seed)
         self.load_args = None
         # Multimodal checkpoints (Qwen3.5): skip the vision encoder when this vLLM allows it.
         for extra in (dict(language_model_only=True),

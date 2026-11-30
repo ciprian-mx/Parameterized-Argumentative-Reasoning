@@ -144,6 +144,7 @@ def main():
     ap.add_argument("--max-model-len", type=int, default=4096)
     ap.add_argument("--max-tokens", type=int, default=64)
     ap.add_argument("--no-few-shot", action="store_true")
+    ap.add_argument("--max-num-seqs", type=int, default=128, help="lower it if vLLM runs out of cache blocks")
     ap.add_argument("--no-probes", action="store_true")
     ap.add_argument("--no-align", action="store_true", help="disable name alignment (reproduces the Nov 30 runs)")
     args = ap.parse_args()
@@ -156,7 +157,8 @@ def main():
     single = len(sets) == 1
 
     t0 = time.time()
-    engine = VLLMEngine(args.model, max_model_len=args.max_model_len, max_tokens=args.max_tokens)
+    engine = VLLMEngine(args.model, max_model_len=args.max_model_len, max_tokens=args.max_tokens,
+                        max_num_seqs=args.max_num_seqs)
     meta = {"model": args.model, "total_params": param_count(args.model),
             "load_args": {k: str(v) for k, v in engine.load_args.items()}, "few_shot": few_shot,
             "align": not args.no_align,

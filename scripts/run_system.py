@@ -53,6 +53,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--n", type=int, default=0, help="first n puzzles of each set (0 = all)")
     ap.add_argument("--no-few-shot", action="store_true")
+    ap.add_argument("--max-num-seqs", type=int, default=128, help="lower it if vLLM runs out of cache blocks")
     ap.add_argument("--no-align", action="store_true", help="disable name alignment (D13)")
     args = ap.parse_args()
 
@@ -60,7 +61,7 @@ def main():
     if args.mode != "parser":
         from argpart.engine import VLLMEngine, param_count
         t0 = time.time()
-        engine = VLLMEngine(args.model)
+        engine = VLLMEngine(args.model, max_num_seqs=args.max_num_seqs)
         meta |= {"model": args.model, "total_params": param_count(args.model),
                  "load_args": {k: str(v) for k, v in engine.load_args.items()},
                  "load_seconds": round(time.time() - t0, 1)}
