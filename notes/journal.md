@@ -29,3 +29,11 @@
 ### Next steps
 - Nov 30: first LLM on Kaggle; direct-LLM baseline (zero-shot + CoT) on dev, stratified by depth.
 - Dec 1: variation generator (A5) and the OOD dev sets, on which the parser is expected to break.
+
+## 2026-11-30 (Monday)
+
+- Organizers' answers (Michiel, PART2027): a small LLM combined with a symbolic solver is allowed, but the test set "may have an unexpected distribution shift"; the LLM counts towards the parameter budget; parameters are counted in total, embeddings included, so Qwen3-8B is out; the gold labels will be released after the final evaluation.
+- Consequences: the extractor must be ≤ 8B in total (default candidate: Qwen3-4B-Instruct-2507, 4.0B); the direct-LLM baseline no longer needs a submission run, since it can be scored on the released gold labels; robustness to shift becomes the main criterion, so the OOD dev sets (A5) become P0.
+- Parser check on the template of the original generator (Steging et al., `LinearGraphGenerator.py`: "Witness X says that witness Y is lying."): 0 attacks extracted, every witness believed on the multi-label prompt, and **no flag** on that prompt (the binary answer was right only through the `query_not_found` fallback). A synonym of the attack phrase ("a liar" when the rule says "lying") is flagged (`other_is`) but answered wrong. The parser needs sanity flags so it never fails silently.
+- Task page vs data: the page says every item has "a list of all witnesses", but the Hugging Face files have no `witnesses` column. To check on Dec 7.
+

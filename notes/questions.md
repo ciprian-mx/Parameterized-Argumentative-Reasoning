@@ -1,11 +1,14 @@
 # Open questions
 
-## For the organizers (draft under review by the supervisor)
+## For the organizers
 
-- [ ] Is a symbolic solver (deterministic code, no learned parameters) allowed in the pipeline?
-- [ ] How are parameters counted for the 8B limit? Qwen3-8B has 8.2B total parameters (6.95B without embeddings).
-- [ ] Will the gold labels of the test sets be released after Dec 15, for the error analysis?
-- [ ] (possible addition) Can test sets 2 and 3 contain cycles or several attack phrases in the same puzzle? The submission example includes an empty list.
+Answered by Michiel (PART2027) on Nov 30:
+
+- [x] Is a symbolic solver (deterministic code, no learned parameters) allowed in the pipeline? **Yes**, a small LLM combined with a symbolic solver is allowed. Warning: "the test set may have an unexpected distribution shift". The LLM counts towards the total parameter budget (the parser and the solver have no parameters).
+- [x] How are parameters counted for the 8B limit? **Total parameters, embeddings included**, so Qwen3-8B (8.2B) is too large.
+- [x] Will the gold labels of the test sets be released? **Yes**, after the final evaluation, for our own analysis.
+- [ ] No answer: can test sets 2 and 3 contain cycles or several attack phrases in the same puzzle? The submission example includes an empty list.
+- [ ] New: will the test files contain a `witnesses` field? The task page says every item has "a list of all witnesses", but `train` and `sample_test` on Hugging Face have no such column. Check on Dec 7; the code should use the field when it is present.
 
 ## For the supervisor
 
@@ -17,5 +20,5 @@
 
 ## Technical
 
-- [ ] Which ≤ 8B LLM runs well on a T4 (Kaggle) with vLLM: Qwen3-4B vs Qwen2.5-7B-Instruct?
+- [ ] Extractor model (Qwen3-8B is excluded). Default: Qwen3-4B-Instruct-2507 (4.0B total, Apache 2.0, non-thinking). Alternatives: Qwen2.5-7B-Instruct (7.6B, needs both T4s), Qwen3.5-4B (5B total with the vision encoder, hybrid Gated DeltaNet architecture, needs vLLM nightly). To confirm on Kaggle.
 - [ ] Extraction over the whole prompt vs one sentence at a time: which is more robust to variations?

@@ -1,0 +1,185 @@
+"""Graph extraction with an LLM, one testimony at a time (A4).
+
+For every testimony the model sees the rule of the puzzle, the list of witnesses and
+that single testimony, and answers
+
+    {"speaker": <witness>, "attacks": <witness or null>}
+
+The attack graph is the union of these local decisions and the grounded solver
+computes the answers. Each decision is short and independent of the size and depth
+of the graph.
+
+This module has no GPU dependency: it splits the puzzle, builds the chat messages and
+the JSON schema, parses the model output and assembles the graph. The model call
+lives in `scripts/llm_bakeoff.py` (and later in the extraction pipeline).
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+
+from .parser import TESTIMONY_RE, parse_prompt
+
+SYSTEM_PROMPT = (
+    "You read ONE testimony from a reasoning puzzle about witnesses. The rule of the "
+    "puzzle says when a witness should not be believed.\n"
+    "Return two things:\n"
+    "1. speaker: the witness who gives this testimony.\n"
+    "2. attacks: the witness whom this testimony accuses in the sense of the rule, i.e. "
+    "the testimony claims that this witness is what the rule describes (or something "
+    "with the same meaning). Use null if the testimony is a fact about the world, "
+    "defends someone, denies an accusation, or accuses nobody in the sense of the rule.\n"
+    "Both names must be taken from the list of witnesses. Answer only with JSON."
+)
+
+# Few-shot examples. They use their own names and rule phrase, so that they do not
+# overlap with the probes in configs/probes/ or with the training puzzles.
+_FS_RULE = ("Witnesses should always be believed unless there is believable "
+            "testimony that they are a fraud.")
+_FS_WITNESSES = ["Oliver", "Zara", "Ben", "Clara"]
+FEW_SHOT = [
+    ("Witness Oliver says that Zara is a fraud", {"speaker": "Oliver", "attacks": "Zara"}),
+    ("Witness Zara says that the window was open", {"speaker": "Zara", "attacks": None}),
+    ("Witness Ben says that Oliver is not a fraud", {"speaker": "Ben", "attacks": None}),
+    ("Witness Clara says that witness Ben is a fraud.", {"speaker": "Clara", "attacks": "Ben"}),
+    ("Witness Ben says that Clara's dog barked all night", {"speaker": "Ben", "attacks": None}),
+]
+
+
+# --------------------------------------------------------------------------- puzzle
+
+QUESTION_START = re.compile(r"^(final question|question)\b", re.I)
+
+
+@dataclass
+class Segmented:
+    rule: str                 # header of the puzzle (rule + "Now consider ...")
+    testimonies: list[str]    # one entry per non-empty line between header and question
+    question: str | None
+
+
+def segment(prompt: str) -> Segmented:
+    """Split a puzzle into header, testimony lines and question.
+
+    Generic on purpose: it does not look for "Witness X says that". The header ends at
+    the first line ending with ':'; the question starts at the first line beginning
+    with "Question"/"Final question" (or, failing that, the last line with a '?').
+    Everything after the question (e.g. "End your answer with ...") is ignored.
+    """
+    lines = [ln.strip() for ln in prompt.splitlines() if ln.strip()]
+    h_end = next((i for i, ln in enumerate(lines) if ln.endswith(":")), 0)
+    q = next((i for i in range(h_end + 1, len(lines)) if QUESTION_START.match(lines[i])), None)
+    if q is None:
+        q = next((i for i in range(len(lines) - 1, h_end, -1) if lines[i].endswith("?")), len(lines))
+    header = " ".join(lines[: h_end + 1])
+    return Segmented(rule=header, testimonies=lines[h_end + 1 : q],
+                     question=lines[q] if q < len(lines) else None)
+
+
+# --------------------------------------------------------------------------- prompt
+
+def user_message(rule: str, witnesses: list[str], testimony: str) -> str:
+    return f"Rule: {rule}\nWitnesses: {', '.join(witnesses)}\nTestimony: {testimony}"
+
+
+def build_messages(rule: str, witnesses: list[str], testimony: str,
+                   few_shot: bool = True) -> list[dict]:
+    msgs = [{"role": "system", "content": SYSTEM_PROMPT}]
+    if few_shot:
+        for line, ans in FEW_SHOT:
+            msgs.append({"role": "user", "content": user_message(_FS_RULE, _FS_WITNESSES, line)})
+            msgs.append({"role": "assistant", "content": json.dumps(ans)})
+    msgs.append({"role": "user", "content": user_message(rule, witnesses, testimony)})
+    return msgs
+
+
+def json_schema(witnesses: list[str]) -> dict:
+    """Constrained decoding: both names must come from the witness list."""
+    return {
+        "type": "object",
+        "properties": {
+            "speaker": {"enum": list(witnesses)},
+            "attacks": {"enum": list(witnesses) + [None]},
+        },
+        "required": ["speaker", "attacks"],
+        "additionalProperties": False,
+    }
+
+
+# --------------------------------------------------------------------------- output
+
+THINK_RE = re.compile(r"<think>.*?</think>", re.S)
+OBJ_RE = re.compile(r"\{.*\}", re.S)
+
+
+def _snap(name, witnesses: list[str]) -> str | None:
+    if name is None:
+        return None
+    key = " ".join(str(name).split()).lower()
+    for w in witnesses:
+        if w.lower() == key:
+            return w
+    return None
+
+
+@dataclass
+class LineResult:
+    speaker: str | None
+    attacks: str | None
+    flags: list[str] = field(default_factory=list)
+
+
+def parse_output(text: str, witnesses: list[str]) -> LineResult:
+    """Parse one model answer. Never raises: problems become flags."""
+    text = THINK_RE.sub("", text or "")
+    m = OBJ_RE.search(text)
+    if not m:
+        return LineResult(None, None, ["invalid_json"])
+    try:
+        obj = json.loads(m.group(0))
+    except json.JSONDecodeError:
+        return LineResult(None, None, ["invalid_json"])
+    if not isinstance(obj, dict):
+        return LineResult(None, None, ["invalid_json"])
+    flags = []
+    speaker = _snap(obj.get("speaker"), witnesses)
+    if speaker is None:
+        flags.append("unknown_speaker")
+    raw_target = obj.get("attacks")
+    attacks = _snap(raw_target, witnesses)
+    if raw_target is not None and attacks is None:
+        flags.append("unknown_target")
+    if attacks is not None and attacks == speaker:
+        flags.append("self_attack")
+        attacks = None
+    return LineResult(speaker, attacks, flags)
+
+
+def assemble(results: list[LineResult], witnesses: list[str]) -> tuple[list[tuple[str, str]], list[str]]:
+    """Union of the local decisions -> (attacks, flags). Duplicate edges are kept once."""
+    attacks, flags = [], set()
+    for r in results:
+        flags.update(r.flags)
+        if r.speaker and r.attacks and (r.speaker, r.attacks) not in attacks:
+            attacks.append((r.speaker, r.attacks))
+    return attacks, sorted(flags)
+
+
+# --------------------------------------------------------------------------- gold
+
+def gold_lines(prompt: str) -> tuple[list[str], list[tuple[str, str | None]]]:
+    """Witnesses and per-line (speaker, target) from the rule-based parser.
+
+    On the training distribution the parser reproduces 100% of the gold answers, so
+    its graph is used as the reference for the extraction metrics.
+    """
+    pz = parse_prompt(prompt)
+    target_of = dict(pz.attacks)  # out-degree <= 1 in the PART data
+    seg = segment(prompt)
+    gold = []
+    for line in seg.testimonies:
+        m = TESTIMONY_RE.match(line)
+        w = m.group("witness") if m else None
+        gold.append((w, target_of.get(w)))
+    return pz.witnesses, gold
