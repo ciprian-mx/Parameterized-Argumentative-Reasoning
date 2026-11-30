@@ -43,14 +43,16 @@ def test_messages_and_schema():
     assert msgs[-1]["content"].endswith("Testimony: Witness Aria says that Sophia is a spy")
     assert len(build_messages("Rule", W, "x", few_shot=False)) == 2
     sch = json_schema(W)
-    assert sch["properties"]["attacks"]["enum"] == W + [None]
+    assert sch["properties"]["speaker"] == {"type": "string"}
+    assert {"type": "null"} in sch["properties"]["attacks"]["anyOf"]
 
 
 def test_parse_output():
     assert parse_output('{"speaker": "Aria", "attacks": "Sophia"}', W) == LineResult("Aria", "Sophia", [])
     assert parse_output('<think></think>\n{"speaker": "aria", "attacks": null}', W) == LineResult("Aria", None, [])
     assert parse_output("no json here", W).flags == ["invalid_json"]
-    assert parse_output('{"speaker": "Bob", "attacks": "Zed"}', W).flags == ["unknown_speaker", "unknown_target"]
+    r = parse_output('{"speaker": "Bob", "attacks": "Zed"}', W)
+    assert r.attacks is None and r.flags == ["unknown_speaker", "target_not_witness"]
     r = parse_output('{"speaker": "Aria", "attacks": "Aria"}', W)
     assert r.attacks is None and r.flags == ["self_attack"]
 

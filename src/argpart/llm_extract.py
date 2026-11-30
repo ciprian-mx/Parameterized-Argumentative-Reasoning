@@ -30,7 +30,8 @@ SYSTEM_PROMPT = (
     "the testimony claims that this witness is what the rule describes (or something "
     "with the same meaning). Use null if the testimony is a fact about the world, "
     "defends someone, denies an accusation, or accuses nobody in the sense of the rule.\n"
-    "Both names must be taken from the list of witnesses. Answer only with JSON."
+    "Copy names exactly as they are written in the testimony. If the accused person is "
+    "not in the list of witnesses, still write their name. Answer only with JSON."
 )
 
 # Few-shot examples. They use their own names and rule phrase, so that they do not
@@ -44,6 +45,7 @@ FEW_SHOT = [
     ("Witness Ben says that Oliver is not a fraud", {"speaker": "Ben", "attacks": None}),
     ("Witness Clara says that witness Ben is a fraud.", {"speaker": "Clara", "attacks": "Ben"}),
     ("Witness Ben says that Clara's dog barked all night", {"speaker": "Ben", "attacks": None}),
+    ("Witness Zara says that Hugo is a fraud", {"speaker": "Zara", "attacks": "Hugo"}),  # Hugo: not a witness
 ]
 
 
@@ -95,12 +97,19 @@ def build_messages(rule: str, witnesses: list[str], testimony: str,
 
 
 def json_schema(witnesses: list[str]) -> dict:
-    """Constrained decoding: both names must come from the witness list."""
+    """Constrained decoding of the FORMAT only; names are free strings.
+
+    v0 restricted both names to an enum of witnesses. The bake-off showed that this
+    forces errors: when a testimony accuses someone who is not a witness (a distractor,
+    frequent in train), the model had to pick the closest witness ("Liza" -> "Lizbeth")
+    instead of writing the real name. Now the model copies the name and the code maps a
+    target that is not a witness to "no attack" (flag `target_not_witness`).
+    """
     return {
         "type": "object",
         "properties": {
-            "speaker": {"enum": list(witnesses)},
-            "attacks": {"enum": list(witnesses) + [None]},
+            "speaker": {"type": "string"},
+            "attacks": {"anyOf": [{"type": "string"}, {"type": "null"}]},
         },
         "required": ["speaker", "attacks"],
         "additionalProperties": False,
@@ -149,7 +158,7 @@ def parse_output(text: str, witnesses: list[str]) -> LineResult:
     raw_target = obj.get("attacks")
     attacks = _snap(raw_target, witnesses)
     if raw_target is not None and attacks is None:
-        flags.append("unknown_target")
+        flags.append("target_not_witness")   # e.g. "Yara is not reliable", Yara not a witness
     if attacks is not None and attacks == speaker:
         flags.append("self_attack")
         attacks = None

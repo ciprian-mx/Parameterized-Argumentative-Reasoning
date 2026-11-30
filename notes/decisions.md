@@ -41,3 +41,22 @@ Each decision comes with its rationale; the text is meant for the *System descri
 
 - 298 puzzles (~10%), stratified by shape × depth bucket × label, seed 13. P(yes): 0.372 on dev, 0.375 on train.
 - The ids are tracked in git (`configs/splits/dev_ids.txt`); the script refuses to regenerate the split if the file exists.
+
+## D8 · Extractor model: Qwen3.5-4B
+
+- Bake-off on Colab (L4), same prompt for every model: 30 dev puzzles (1,051 testimonies) + 25 hand-written hard testimonies (`runs/bakeoff/`, `notebooks/01_model_bakeoff.ipynb`).
+
+| Model | Total params | Probes | Testimony acc. | Edge F1 | Perfect graphs | T2 strict | ms / testimony |
+|---|---|---|---|---|---|---|---|
+| **Qwen3.5-4B** | 4.66B | **25/25** | **0.994** | **0.996** | **0.867** | **0.900** | 54 |
+| Qwen3-4B-Instruct-2507 | 4.02B | 21/25 | 0.956 | 0.977 | 0.433 | 0.600 | 18 |
+| Qwen3.5-2B | 2.27B | 18/25 | 0.952 | 0.975 | 0.433 | 0.600 | 21 |
+
+- **Why:** best on every metric, and the only one that handles negations ("Mila is not lying" → no attack: 4/4 vs 1/4 and 0/4). 4.66B total (checkpoint incl. vision encoder) leaves 3.3B of the 8B budget. Apache 2.0. Thinking disabled for extraction.
+- Cost: ~3× slower than Qwen3-4B (54 vs 18 ms per testimony on an L4), affordable for 3,000 test puzzles.
+
+## D9 · Free-text names instead of an enum of witnesses
+
+- v0 constrained both names to an enum of the witnesses. Error analysis of the bake-off: 5 of the 6 errors of Qwen3.5-4B, and most errors of the other models, are **forced by the enum**. When a testimony accuses someone who is not a witness (an attack-like distractor, e.g. "Zaniyah is a turncoat" with no witness Zaniyah; 429 such facts in 137 of the 298 dev puzzles), the model cannot write the real name and picks the closest witness ("Liza" → "Lizbeth", "Kyla" → "Kailani"). With near-identical names ("Janiah" / "Janiyah") the enum also induces swaps.
+- v1: the JSON format stays constrained, names are free strings copied from the testimony; a target that is not a witness becomes "no attack" (flag `target_not_witness`). A few-shot example shows such a case.
+
