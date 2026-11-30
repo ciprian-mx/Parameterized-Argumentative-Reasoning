@@ -76,3 +76,13 @@ Each decision comes with its rationale; the text is meant for the *System descri
 - `parser` / `llm` / `hybrid` (parser when it raises no flag, LLM otherwise) in `src/argpart/system.py`. `scripts/run_system.py --mode all` runs the LLM once on every puzzle and derives the hybrid answers from the parser and LLM runs (`combine_hybrid`, identical to the online hybrid by test), so the three modes cost one GPU pass.
 - Glue check with an oracle extractor (perfect per-testimony answers): 100% on dev and on all 6 OOD sets, in all modes, with and without the `witnesses` field. Any error in real runs therefore comes from the model, not from the code around it.
 
+## D13 · Align names to their spelling in the testimony
+
+- Notebook 02 errors: almost all are names the model "autocorrects" towards frequent spellings. The true name is always written in the testimony, so after decoding each name is replaced by the closest word n-gram of the line (edit distance ≤ max(1, len // 4); unchanged when it already occurs verbatim). Flag `name_aligned`.
+- Offline re-scoring of the 67,764 raw outputs: perfect graphs 0.945–0.987 → 0.995–1.000 on every set. On by default; `--no-align` reproduces the Nov 30 runs.
+- This removes the motivation for LoRA (P1): the remaining errors are not something a fine-tuned extractor needs to learn.
+
+## D14 · OOD `names` axis v2
+
+- In v1 a word-name given to a witness ("Hunter") could coincide with the non-witness of an attack-like distractor in the same puzzle ("Hunter is a fraudster"), which then became a real attack with gold "no attack" (2 testimonies; the model was right). v2 skips word-names that occur in the puzzle's facts; 114 of 200 puzzles change (same seed, different draws). Results on `names` before Nov 30 15:40 are on v1.
+

@@ -138,6 +138,46 @@ def clean_name(name) -> str | None:
     return n or None
 
 
+def _edit_distance(a: str, b: str) -> int:
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
+WORD_RE = re.compile(r"[\w'-]+")
+
+
+def align_to_line(name: str | None, line: str) -> str | None:
+    """Replace a misspelled name with the closest name actually written in the line.
+
+    The model sometimes "corrects" rare names towards frequent spellings ("Janiah" ->
+    "Janiyah", "Skya" -> "Skye", "Greyson" -> "Grayson"). The true name is always in
+    the testimony, so: keep the name if it occurs in the line; otherwise take the
+    word n-gram of the line (same number of words, +-1) with the smallest edit
+    distance, if that distance is at most max(1, len(name) // 4). Capitalized
+    candidates win ties. Returns None only if `name` is None.
+    """
+    if name is None or _in_line(name, line):
+        return name
+    words = WORD_RE.findall(line)
+    n = len(name.split())
+    best = None
+    for k in {max(n - 1, 1), n, n + 1}:
+        for i in range(len(words) - k + 1):
+            cand = " ".join(words[i:i + k])
+            d = _edit_distance(cand.lower(), name.lower())
+            key = (d, not cand[:1].isupper(), abs(k - n))
+            if best is None or key < best[0]:
+                best = (key, cand)
+    if best is not None and best[0][0] <= max(1, len(name) // 4):
+        return best[1]
+    return name
+
+
 def _snap(name, witnesses: list[str]) -> str | None:
     key = clean_name(name)
     if key is None:
@@ -155,12 +195,14 @@ class LineResult:
     flags: list[str] = field(default_factory=list)
 
 
-def parse_output(text: str, witnesses: list[str] | None) -> LineResult:
+def parse_output(text: str, witnesses: list[str] | None, line: str | None = None) -> LineResult:
     """Parse one model answer. Never raises: problems become flags.
 
     With a witness list, names are snapped to it (a target that is not a witness
     becomes "no attack"). Without one, names are returned cleaned but unsnapped;
     `snap_to_speakers` resolves them once every testimony has been read.
+    With `line`, both names are first aligned to the spelling in the testimony
+    (`align_to_line`, flag `name_aligned`).
     """
     text = THINK_RE.sub("", text or "")
     m = OBJ_RE.search(text)
@@ -173,18 +215,24 @@ def parse_output(text: str, witnesses: list[str] | None) -> LineResult:
     if not isinstance(obj, dict):
         return LineResult(None, None, ["invalid_json"])
     flags = []
+    raw_speaker, raw_attacks = clean_name(obj.get("speaker")), clean_name(obj.get("attacks"))
+    if line is not None:
+        al_speaker, al_attacks = align_to_line(raw_speaker, line), align_to_line(raw_attacks, line)
+        if (al_speaker, al_attacks) != (raw_speaker, raw_attacks):
+            flags.append("name_aligned")
+        raw_speaker, raw_attacks = al_speaker, al_attacks
     if witnesses is None:
-        speaker, attacks = clean_name(obj.get("speaker")), clean_name(obj.get("attacks"))
+        speaker, attacks = raw_speaker, raw_attacks
         if speaker is None:
             flags.append("unknown_speaker")
         if attacks is not None and speaker is not None and attacks.lower() == speaker.lower():
             flags.append("self_attack")
             attacks = None
         return LineResult(speaker, attacks, flags)
-    speaker = _snap(obj.get("speaker"), witnesses)
+    speaker = _snap(raw_speaker, witnesses)
     if speaker is None:
         flags.append("unknown_speaker")
-    raw_target = obj.get("attacks")
+    raw_target = raw_attacks
     attacks = _snap(raw_target, witnesses)
     if raw_target is not None and attacks is None:
         flags.append("target_not_witness")   # e.g. "Yara is not reliable", Yara not a witness

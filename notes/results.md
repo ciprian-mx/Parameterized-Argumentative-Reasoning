@@ -42,6 +42,25 @@ The parser collapses on 4 of 6 axes, but never silently: every failing puzzle is
 | Qwen3-4B-Instruct-2507 | 0.84 | 0.433 | 0.824 | 0.600 |
 | Qwen3.5-2B | 0.72 | 0.433 | 0.824 | 0.600 |
 
+## LLM extractor (Qwen3.5-4B, v1) on dev + OOD sets (Nov 30, notebook 02)
+
+Extraction with the witness list given (gold), per testimony; runs in `runs/llm/Qwen3.5-4B/<set>/`. The right-hand columns re-score the **same raw outputs** offline with name alignment (D13): no new GPU run.
+
+| Set | Testimonies | Perfect graphs | T1 macro-F1 | T2 strict | → with alignment: perfect / T2 strict |
+|---|---|---|---|---|---|
+| dev | 9,649 | 0.987 | 0.996 | 0.990 | **1.000 / 1.000** |
+| steging | 6,537 | 0.985 | 0.995 | 0.985 | **1.000 / 1.000** |
+| verbs | 6,537 | 0.975 | 0.984 | 0.975 | **1.000 / 1.000** |
+| synonyms | 7,395 | 0.975 | 0.984 | 0.975 | **1.000 / 1.000** |
+| names (v1) | 6,537 | 0.990 | 1.000 | 1.000 | 0.990 / 1.000 (2 gold errors of the generator, D14) |
+| mentions | 7,439 | 0.980 | 0.989 | 0.980 | **1.000 / 1.000** |
+| large | 23,650 | 0.945 | 0.976 | 0.955 | 0.995 / 0.995 |
+
+- 59 errors in 67,764 testimonies (99.91%). Almost all are **name copies, not reasoning**: the model normalizes rare names to frequent spellings (Janiah → Janiyah, Skya → Skye, Greyson → Grayson, Jessalyn → Jesselyn). One miscopied name breaks a whole graph, which is why `large` (most testimonies per puzzle) is lowest.
+- Attack detection itself is near perfect on every axis: templates, synonyms, denials, new names, size. The only remaining model error after alignment: one missed attack in `large` ("Anna is not reliable").
+- `target_not_witness`: 426 on dev, i.e. the attack-like distractors (429 found in the data) are copied and then discarded by the code, as designed (D9).
+- Speed on an L4: 38–48 ms per testimony (76 ms on `large`, where the witness list in the prompt is long).
+
 ## Planned
 
 | System | Set | Status |

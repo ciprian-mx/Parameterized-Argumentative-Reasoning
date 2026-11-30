@@ -8,7 +8,7 @@ Three modes:
 LLM route, per puzzle:
   1. split both prompts into testimonies (`segment`); they hold the same testimonies
      in a different order, so every distinct line is extracted once;
-  2. one call per line -> (speaker, accused);
+  2. one call per line -> (speaker, accused), names aligned to their spelling in the line;
   3. witnesses = the `witnesses` field when the data provides it, otherwise the
      speakers; an accused person who is not a witness is no attack;
   4. Task 2 = believed witnesses (grounded solver);
@@ -52,7 +52,8 @@ class SystemPrediction:
         return {"id": self.id, "binary": self.binary, "multi_label": self.multi_label}
 
 
-def _llm_predictions(rows: list[dict], engine: Engine, few_shot: bool = True) -> list[SystemPrediction]:
+def _llm_predictions(rows: list[dict], engine: Engine, few_shot: bool = True,
+                     align: bool = True) -> list[SystemPrediction]:
     # ---- stage 1: one extraction per distinct testimony line
     plans, reqs = [], []
     for row in rows:
@@ -68,7 +69,8 @@ def _llm_predictions(rows: list[dict], engine: Engine, few_shot: bool = True) ->
     # ---- graphs, Task 2, and the query match
     staged, fallback = [], []
     for row, seg_b, known, lines, start in plans:
-        raw = [parse_output(t, known) for t in texts[start:start + len(lines)]]
+        raw = [parse_output(t, known, line if align else None)
+               for t, line in zip(texts[start:start + len(lines)], lines)]
         if known:
             witnesses, results = list(known), raw
         else:
@@ -111,8 +113,11 @@ def _llm_predictions(rows: list[dict], engine: Engine, few_shot: bool = True) ->
 
 
 def predict(rows: list[dict], mode: str, engine: Engine | None = None,
-            few_shot: bool = True) -> list[SystemPrediction]:
-    """Predictions for every row, in input order."""
+            few_shot: bool = True, align: bool = True) -> list[SystemPrediction]:
+    """Predictions for every row, in input order.
+
+    `align`: snap misspelled names to the spelling in the testimony (D13).
+    """
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
     if mode != "parser" and engine is None:
@@ -130,7 +135,7 @@ def predict(rows: list[dict], mode: str, engine: Engine | None = None,
         else:
             parser_flags[row["id"]] = p.flags   # why the parser handed this puzzle over
             to_llm.append(row)
-    for p in _llm_predictions(to_llm, engine, few_shot) if to_llm else []:
+    for p in _llm_predictions(to_llm, engine, few_shot, align) if to_llm else []:
         p.flags = sorted(set(p.flags) | {f"parser:{f}" for f in parser_flags.get(p.id, [])})
         preds[p.id] = p
     return [preds[r["id"]] for r in rows]

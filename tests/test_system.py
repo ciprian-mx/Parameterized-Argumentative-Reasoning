@@ -90,3 +90,19 @@ def test_query_fallback_when_question_is_paraphrased():
 def test_broken_model_output_never_crashes():
     (p,) = predict([row(TRAIN_LINES)], "llm", Scripted(broken=True))
     assert p.binary == "no" and "invalid_json" in p.flags and "query_not_found" in p.flags
+
+
+class Misspelling(Scripted):
+    """Like Scripted, but writes 'Bobb' for Bob, as the model does with rare names."""
+
+    def generate(self, messages, schemas):
+        return [t.replace('"Bob"', '"Bobb"') for t in super().generate(messages, schemas)]
+
+
+def test_misspelled_names_are_aligned_to_the_testimony():
+    (p,) = predict([row(TRAIN_LINES)], "llm", Misspelling())
+    assert sorted(p.multi_label) == ["Ana", "Cy", "Dan"] and "name_aligned" in p.flags
+    (q,) = predict([row(TRAIN_LINES)], "llm", Misspelling(), align=False)
+    # Without alignment Bob is lost as a witness (his name was miscopied), and so is his attack.
+    assert "Bob" not in q.graph["witnesses"] and "speaker_not_in_line" in q.flags
+    assert ["Bob", "Ana"] in p.graph["attacks"] and ["Bob", "Ana"] not in q.graph["attacks"]

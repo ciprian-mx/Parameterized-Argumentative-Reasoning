@@ -53,9 +53,10 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--n", type=int, default=0, help="first n puzzles of each set (0 = all)")
     ap.add_argument("--no-few-shot", action="store_true")
+    ap.add_argument("--no-align", action="store_true", help="disable name alignment (D13)")
     args = ap.parse_args()
 
-    engine, meta = None, {"mode": args.mode, "few_shot": not args.no_few_shot}
+    engine, meta = None, {"mode": args.mode, "few_shot": not args.no_few_shot, "align": not args.no_align}
     if args.mode != "parser":
         from argpart.engine import VLLMEngine, param_count
         t0 = time.time()
@@ -75,10 +76,11 @@ def main():
         if "parser" in modes or "hybrid" in modes:
             preds["parser"] = predict(rows, "parser")
         if "llm" in modes:
-            preds["llm"] = predict(rows, "llm", engine, few_shot=not args.no_few_shot)
+            preds["llm"] = predict(rows, "llm", engine, few_shot=not args.no_few_shot, align=not args.no_align)
         if "hybrid" in modes:
             preds["hybrid"] = (combine_hybrid(preds["parser"], preds["llm"]) if "llm" in preds
-                               else predict(rows, "hybrid", engine, few_shot=not args.no_few_shot))
+                               else predict(rows, "hybrid", engine, few_shot=not args.no_few_shot,
+                                            align=not args.no_align))
         seconds = round(time.time() - t0, 1)
         for mode in modes:
             s = write_mode(Path(args.out) / name / mode, rows, preds[mode],

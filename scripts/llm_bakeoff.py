@@ -72,7 +72,7 @@ def score_set(name: str, path: str, puzzles: list[dict], reqs: list[dict], outs:
          open(out_dir / "errors.jsonl", "w", encoding="utf-8") as err_f:
         for r, o in zip(reqs, outs):
             text = o
-            res = parse_output(text, r["witnesses"])
+            res = parse_output(text, r["witnesses"], None if meta.get("align") is False else r["testimony"])
             flags.update(res.flags)
             pred = (res.speaker, res.attacks)
             ok = pred == tuple(r["gold"])
@@ -145,6 +145,7 @@ def main():
     ap.add_argument("--max-tokens", type=int, default=64)
     ap.add_argument("--no-few-shot", action="store_true")
     ap.add_argument("--no-probes", action="store_true")
+    ap.add_argument("--no-align", action="store_true", help="disable name alignment (reproduces the Nov 30 runs)")
     args = ap.parse_args()
     few_shot = not args.no_few_shot
 
@@ -158,6 +159,7 @@ def main():
     engine = VLLMEngine(args.model, max_model_len=args.max_model_len, max_tokens=args.max_tokens)
     meta = {"model": args.model, "total_params": param_count(args.model),
             "load_args": {k: str(v) for k, v in engine.load_args.items()}, "few_shot": few_shot,
+            "align": not args.no_align,
             "load_seconds": round(time.time() - t0, 1)}
 
     summary = []

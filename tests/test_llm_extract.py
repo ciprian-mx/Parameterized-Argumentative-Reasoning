@@ -96,3 +96,20 @@ def test_clean_name_and_snap_to_speakers():
     assert res[1].attacks == "Ana"                      # snapped to the speaker's spelling
     assert res[2].attacks is None and "target_not_witness" in res[2].flags
     assert res[3].speaker is None and "speaker_not_in_line" in res[3].flags
+
+
+def test_align_to_line_fixes_autocorrected_names():
+    from argpart.llm_extract import align_to_line
+    assert align_to_line("Janiyah", "Witness Janiah says that Emory is an impostor") == "Janiah"
+    assert align_to_line("Skye", "Witness Daxton says that Skya is not credible") == "Skya"
+    assert align_to_line("Grayson", "According to witness Parker, Greyson is a fake.") == "Greyson"
+    assert align_to_line("Mary Ann", "Witness Mary Ann says that Amity is lying") == "Mary Ann"
+    assert align_to_line("Bob", "Witness Ana says that the milk is warm") == "Bob"   # too far: unchanged
+    assert align_to_line(None, "anything") is None
+
+
+def test_parse_output_aligns_then_snaps():
+    line = "Witness Janiah says that Emory is an impostor"
+    # Both Janiah and Janiyah are witnesses: the enum-free answer must not pick the wrong one.
+    r = parse_output('{"speaker": "Janiyah", "attacks": "Emory"}', ["Janiah", "Janiyah", "Emory"], line)
+    assert (r.speaker, r.attacks) == ("Janiah", "Emory") and r.flags == ["name_aligned"]

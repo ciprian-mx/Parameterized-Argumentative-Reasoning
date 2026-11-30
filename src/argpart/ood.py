@@ -24,6 +24,7 @@ per-line (speaker, target) of both prompts, aligned with `segment(prompt).testim
 from __future__ import annotations
 
 import random
+import re
 from dataclasses import dataclass, field
 
 from .parser import parse_prompt
@@ -167,7 +168,10 @@ def axis_synonyms(case: Case, rng: random.Random) -> dict:
 
 def axis_names(case: Case, rng: random.Random) -> dict:
     taken, new = set(), {}
-    words = WORD_NAMES[:]
+    # A word-name that already occurs in a fact ("Hunter is a fraudster", an attack-like
+    # distractor about a non-witness) would turn that fact into a real attack: skip it.
+    in_facts = {t for f in case.facts.values() for t in re.findall(r"[A-Z][a-z]+", f)}
+    words = [w for w in WORD_NAMES if w not in in_facts]
     rng.shuffle(words)
     for w in case.witnesses:
         if words and rng.random() < 0.3:

@@ -44,4 +44,6 @@
 - End-to-end system without parser or gold dependencies: witnesses = speakers (D10), Task 1 query matching with LLM fallback (D11), `parser`/`llm`/`hybrid` modes and `scripts/run_system.py` (D12). vLLM code moved to `src/argpart/engine.py` (shared by both scripts); default paths built from `PROJECT_ROOT`.
 - Tests: 51 (new: `test_query.py`, `test_system.py` with scripted engines, incl. broken model output). Oracle check: 100% everywhere.
 - Next: `notebooks/03_system_eval.ipynb` on Colab (L4) → first real end-to-end table (parser / LLM / hybrid × dev + 6 OOD sets).
+- Notebook 02 (Qwen3.5-4B, witness list given): 99.91% of 67,764 testimonies right on dev + 6 OOD sets; errors are miscopied rare names. Name alignment (D13) fixes them offline: perfect graphs 1.000 on 6 of 7 sets, 0.995 on `large`. LoRA dropped. Generator bug on the `names` axis fixed (D14).
+- Next: `notebooks/03_system_eval.ipynb` (full system, no witness list, alignment on).
 
