@@ -60,3 +60,19 @@ Each decision comes with its rationale; the text is meant for the *System descri
 - v0 constrained both names to an enum of the witnesses. Error analysis of the bake-off: 5 of the 6 errors of Qwen3.5-4B, and most errors of the other models, are **forced by the enum**. When a testimony accuses someone who is not a witness (an attack-like distractor, e.g. "Zaniyah is a turncoat" with no witness Zaniyah; 429 such facts in 137 of the 298 dev puzzles), the model cannot write the real name and picks the closest witness ("Liza" → "Lizbeth", "Kyla" → "Kailani"). With near-identical names ("Janiah" / "Janiyah") the enum also induces swaps.
 - v1: the JSON format stays constrained, names are free strings copied from the testimony; a target that is not a witness becomes "no attack" (flag `target_not_witness`). A few-shot example shows such a case.
 
+## D10 · Witnesses = speakers (no parser, no gold)
+
+- In PART every witness gives exactly one testimony, so the witness list is the set of speakers, which the extractor reads anyway. An accused person who never speaks is not a witness (an attack-like distractor) and the testimony is no attack.
+- The `witnesses` field (announced on the task page, absent from the released files) is used when present; otherwise the extractor gets no witness list and the speakers define it.
+- A speaker name that does not occur in its own testimony is a copying error: flagged (`speaker_not_in_line`) and dropped, so it cannot add a phantom witness to the Task 2 answer.
+
+## D11 · Task 1: matching the question to a testimony
+
+- Bag-of-words containment between the queried statement (question scaffolding stripped) and each testimony; a unique line containing every token is a confident match. Robust to other question templates ("should it be believed that …"), question word order ("is the milk warm?") and punctuation.
+- Confident and correct on 3,000/3,000 train puzzles, 20/20 sample_test, and 1,200/1,200 OOD puzzles. Uncertain matches (paraphrased questions) go to an LLM fallback that returns the testimony number.
+
+## D12 · One system, three modes; hybrid computed offline
+
+- `parser` / `llm` / `hybrid` (parser when it raises no flag, LLM otherwise) in `src/argpart/system.py`. `scripts/run_system.py --mode all` runs the LLM once on every puzzle and derives the hybrid answers from the parser and LLM runs (`combine_hybrid`, identical to the online hybrid by test), so the three modes cost one GPU pass.
+- Glue check with an oracle extractor (perfect per-testimony answers): 100% on dev and on all 6 OOD sets, in all modes, with and without the `witnesses` field. Any error in real runs therefore comes from the model, not from the code around it.
+

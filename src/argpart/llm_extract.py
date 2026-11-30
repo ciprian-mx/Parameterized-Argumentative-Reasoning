@@ -51,7 +51,7 @@ FEW_SHOT = [
 
 # --------------------------------------------------------------------------- puzzle
 
-QUESTION_START = re.compile(r"^(final question|question)\b", re.I)
+QUESTION_START = re.compile(r"^(final question|question)\b", re.IGNORECASE)
 
 
 @dataclass
@@ -81,16 +81,21 @@ def segment(prompt: str) -> Segmented:
 
 # --------------------------------------------------------------------------- prompt
 
-def user_message(rule: str, witnesses: list[str], testimony: str) -> str:
-    return f"Rule: {rule}\nWitnesses: {', '.join(witnesses)}\nTestimony: {testimony}"
+def user_message(rule: str, witnesses: list[str] | None, testimony: str) -> str:
+    """The witness list is optional: without it, the witnesses are the speakers."""
+    listed = f"Witnesses: {', '.join(witnesses)}\n" if witnesses is not None else ""
+    return f"Rule: {rule}\n{listed}Testimony: {testimony}"
 
 
-def build_messages(rule: str, witnesses: list[str], testimony: str,
+def build_messages(rule: str, witnesses: list[str] | None, testimony: str,
                    few_shot: bool = True) -> list[dict]:
+    """Chat for one testimony. The few-shot turns use the same format (with or
+    without the witness list) as the final question."""
     msgs = [{"role": "system", "content": SYSTEM_PROMPT}]
+    fs_witnesses = _FS_WITNESSES if witnesses is not None else None
     if few_shot:
         for line, ans in FEW_SHOT:
-            msgs.append({"role": "user", "content": user_message(_FS_RULE, _FS_WITNESSES, line)})
+            msgs.append({"role": "user", "content": user_message(_FS_RULE, fs_witnesses, line)})
             msgs.append({"role": "assistant", "content": json.dumps(ans)})
     msgs.append({"role": "user", "content": user_message(rule, witnesses, testimony)})
     return msgs
@@ -118,16 +123,27 @@ def json_schema(witnesses: list[str]) -> dict:
 
 # --------------------------------------------------------------------------- output
 
-THINK_RE = re.compile(r"<think>.*?</think>", re.S)
-OBJ_RE = re.compile(r"\{.*\}", re.S)
+THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
+OBJ_RE = re.compile(r"\{.*\}", re.DOTALL)
+
+
+WITNESS_PREFIX = re.compile(r"^witness\s+", re.IGNORECASE)
+
+
+def clean_name(name) -> str | None:
+    """Whitespace-normalized name without a leading 'witness ' ('witness Andrew')."""
+    if name is None:
+        return None
+    n = WITNESS_PREFIX.sub("", " ".join(str(name).split())).strip(" .,;:")
+    return n or None
 
 
 def _snap(name, witnesses: list[str]) -> str | None:
-    if name is None:
+    key = clean_name(name)
+    if key is None:
         return None
-    key = " ".join(str(name).split()).lower()
     for w in witnesses:
-        if w.lower() == key:
+        if w.lower() == key.lower():
             return w
     return None
 
@@ -139,8 +155,13 @@ class LineResult:
     flags: list[str] = field(default_factory=list)
 
 
-def parse_output(text: str, witnesses: list[str]) -> LineResult:
-    """Parse one model answer. Never raises: problems become flags."""
+def parse_output(text: str, witnesses: list[str] | None) -> LineResult:
+    """Parse one model answer. Never raises: problems become flags.
+
+    With a witness list, names are snapped to it (a target that is not a witness
+    becomes "no attack"). Without one, names are returned cleaned but unsnapped;
+    `snap_to_speakers` resolves them once every testimony has been read.
+    """
     text = THINK_RE.sub("", text or "")
     m = OBJ_RE.search(text)
     if not m:
@@ -152,6 +173,14 @@ def parse_output(text: str, witnesses: list[str]) -> LineResult:
     if not isinstance(obj, dict):
         return LineResult(None, None, ["invalid_json"])
     flags = []
+    if witnesses is None:
+        speaker, attacks = clean_name(obj.get("speaker")), clean_name(obj.get("attacks"))
+        if speaker is None:
+            flags.append("unknown_speaker")
+        if attacks is not None and speaker is not None and attacks.lower() == speaker.lower():
+            flags.append("self_attack")
+            attacks = None
+        return LineResult(speaker, attacks, flags)
     speaker = _snap(obj.get("speaker"), witnesses)
     if speaker is None:
         flags.append("unknown_speaker")
@@ -163,6 +192,42 @@ def parse_output(text: str, witnesses: list[str]) -> LineResult:
         flags.append("self_attack")
         attacks = None
     return LineResult(speaker, attacks, flags)
+
+
+def _in_line(name: str, line: str) -> bool:
+    return re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", line, re.IGNORECASE) is not None
+
+
+def snap_to_speakers(results: list[LineResult], lines: list[str]) -> tuple[list[str], list[LineResult]]:
+    """Witnesses = the speakers (in PART every witness gives a testimony).
+
+    Returns the witness list (first spelling wins, case-insensitive dedup) and the
+    results with targets snapped to it; a target who never speaks is not a witness
+    (an attack-like distractor) and becomes "no attack". A speaker that does not
+    occur in its own line is a copying error: it is flagged (`speaker_not_in_line`)
+    and dropped, so it cannot add a phantom witness to the Task 2 answer.
+    """
+    witnesses, seen = [], set()
+    out = []
+    for r, line in zip(results, lines):
+        flags, speaker = list(r.flags), r.speaker
+        if speaker is not None and not _in_line(speaker, line):
+            flags.append("speaker_not_in_line")
+            speaker = None
+        if speaker is not None and speaker.lower() not in seen:
+            seen.add(speaker.lower())
+            witnesses.append(speaker)
+        out.append(LineResult(speaker, r.attacks if speaker else None, flags))
+    snapped = []
+    for r in out:
+        target, flags = r.attacks, list(r.flags)
+        if target is not None:
+            target = _snap(target, witnesses)
+            if target is None:
+                flags.append("target_not_witness")
+        speaker = _snap(r.speaker, witnesses) if r.speaker else None
+        snapped.append(LineResult(speaker, target, flags))
+    return witnesses, snapped
 
 
 def assemble(results: list[LineResult], witnesses: list[str]) -> tuple[list[tuple[str, str]], list[str]]:

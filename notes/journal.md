@@ -40,4 +40,8 @@
 - LLM extractor v0 (`src/argpart/llm_extract.py`): one call per testimony, rule + witness list + testimony → `{"speaker", "attacks"}`, 5 few-shot examples, JSON constrained to the witness list. Model bake-off (Qwen3.5-4B, Qwen3-4B-Instruct-2507, Qwen3.5-2B) running on Colab (L4): `notebooks/01_model_bakeoff.ipynb`.
 - OOD dev sets (A5, moved forward): 6 axes × 200 puzzles from known dev graphs (`src/argpart/ood.py`, `scripts/make_ood.py`). Parser results in [results.md](results.md).
 - Data finding: 429 facts in 137 of the 298 dev puzzles look like attacks but target someone who is not a witness ("Yara is not reliable"). They are distractors; the extractor must answer null for them (the JSON schema only allows witness names).
+- Bake-off done (D8): Qwen3.5-4B chosen. Error analysis → v1 with free-text names (D9).
+- End-to-end system without parser or gold dependencies: witnesses = speakers (D10), Task 1 query matching with LLM fallback (D11), `parser`/`llm`/`hybrid` modes and `scripts/run_system.py` (D12). vLLM code moved to `src/argpart/engine.py` (shared by both scripts); default paths built from `PROJECT_ROOT`.
+- Tests: 51 (new: `test_query.py`, `test_system.py` with scripted engines, incl. broken model output). Oracle check: 100% everywhere.
+- Next: `notebooks/03_system_eval.ipynb` on Colab (L4) → first real end-to-end table (parser / LLM / hybrid × dev + 6 OOD sets).
 

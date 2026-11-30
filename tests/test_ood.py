@@ -1,4 +1,3 @@
-import random
 
 from argpart.llm_extract import segment
 from argpart.ood import AXES, make_axis

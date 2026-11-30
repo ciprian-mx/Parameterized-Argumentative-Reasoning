@@ -1,7 +1,15 @@
 import json
 
-from argpart.llm_extract import (FEW_SHOT, LineResult, assemble, build_messages, gold_lines,
-                                 json_schema, parse_output, segment)
+from argpart.llm_extract import (
+    FEW_SHOT,
+    LineResult,
+    assemble,
+    build_messages,
+    gold_lines,
+    json_schema,
+    parse_output,
+    segment,
+)
 
 TRAIN_LIKE = """The following is a reasoning puzzle. Witnesses should always be believed
 unless there is believable testimony that they are a spy. Now consider the
@@ -69,3 +77,22 @@ def test_assemble_and_gold():
     results = [LineResult(s, a) for s, a in gold] + [LineResult("Aria", "Sophia")]
     attacks, flags = assemble(results, witnesses)
     assert attacks == [("Sophia", "Grayson"), ("Aria", "Sophia")] and flags == []
+
+
+def test_messages_without_witness_list():
+    msgs = build_messages("Rule", None, "Witness Aria says that Sophia is a spy")
+    assert all("Witnesses:" not in m["content"] for m in msgs)
+
+
+def test_clean_name_and_snap_to_speakers():
+    from argpart.llm_extract import clean_name, snap_to_speakers
+    assert clean_name(" witness  Mary Ann. ") == "Mary Ann"
+    lines = ["Witness Ana says that the milk is warm", "Witness Bob says that ana is lying",
+             "Witness Cy says that Yara is lying", "Witness Dan says that the car is red"]
+    raw = [LineResult("Ana", None), LineResult("Bob", "ana"), LineResult("Cy", "Yara"),
+           LineResult("Dann", None)]   # "Dann" is a copying error: not in its line
+    witnesses, res = snap_to_speakers(raw, lines)
+    assert witnesses == ["Ana", "Bob", "Cy"]
+    assert res[1].attacks == "Ana"                      # snapped to the speaker's spelling
+    assert res[2].attacks is None and "target_not_witness" in res[2].flags
+    assert res[3].speaker is None and "speaker_not_in_line" in res[3].flags

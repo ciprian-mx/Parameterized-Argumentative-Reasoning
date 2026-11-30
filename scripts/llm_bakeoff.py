@@ -21,9 +21,9 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from argpart.data import load_dev, load_jsonl
+from argpart.engine import VLLMEngine, param_count
 from argpart.evaluate import task1_scores, task2_scores
-from argpart.llm_extract import (assemble, build_messages, gold_lines, json_schema,
-                                 parse_output, segment)
+from argpart.llm_extract import assemble, build_messages, gold_lines, json_schema, parse_output, segment
 from argpart.parser import parse_prompt
 from argpart.solver import answer_binary, answer_multi_label
 
@@ -34,40 +34,6 @@ def subset(rows: list[dict], n: int) -> list[dict]:
         return rows
     step = len(rows) / n
     return [rows[int(i * step)] for i in range(n)]
-
-
-def param_count(model: str):
-    try:
-        from huggingface_hub import get_safetensors_metadata
-        return sum(get_safetensors_metadata(model).parameter_count.values())
-    except Exception as e:  # noqa: BLE001
-        print("could not read the parameter count:", e)
-        return None
-
-
-def load_llm(model: str, max_model_len: int):
-    from vllm import LLM
-    base = dict(model=model, dtype="auto", max_model_len=max_model_len,
-                gpu_memory_utilization=0.85, enable_prefix_caching=True, seed=0)
-    # Multimodal checkpoints (Qwen3.5): skip the vision encoder if this vLLM supports it.
-    for extra in (dict(language_model_only=True), dict(limit_mm_per_prompt={"image": 0, "video": 0}), {}):
-        try:
-            return LLM(**base, **extra), extra
-        except (TypeError, ValueError) as e:
-            print(f"LLM({extra}) failed: {e}")
-    raise RuntimeError("could not load the model")
-
-
-def sampling_params(schema: dict, max_tokens: int):
-    from vllm import SamplingParams
-    try:  # newer vLLM
-        from vllm.sampling_params import StructuredOutputsParams
-        return SamplingParams(temperature=0.0, max_tokens=max_tokens,
-                              structured_outputs=StructuredOutputsParams(json=schema))
-    except ImportError:  # older vLLM
-        from vllm.sampling_params import GuidedDecodingParams
-        return SamplingParams(temperature=0.0, max_tokens=max_tokens,
-                              guided_decoding=GuidedDecodingParams(json=schema))
 
 
 def prf(tp: int, n_pred: int, n_gold: int) -> dict:
@@ -96,7 +62,7 @@ def build_requests(puzzles: list[dict], probes: list[dict], few_shot: bool) -> l
     return reqs
 
 
-def score_set(name: str, path: str, puzzles: list[dict], reqs: list[dict], outs, out_dir: Path,
+def score_set(name: str, path: str, puzzles: list[dict], reqs: list[dict], outs: list[str], out_dir: Path,
               seconds: float, meta: dict) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
     by_puzzle = defaultdict(list)
@@ -105,7 +71,7 @@ def score_set(name: str, path: str, puzzles: list[dict], reqs: list[dict], outs,
     with open(out_dir / "raw.jsonl", "w", encoding="utf-8") as raw_f, \
          open(out_dir / "errors.jsonl", "w", encoding="utf-8") as err_f:
         for r, o in zip(reqs, outs):
-            text = o.outputs[0].text
+            text = o
             res = parse_output(text, r["witnesses"])
             flags.update(res.flags)
             pred = (res.speaker, res.attacks)
@@ -189,9 +155,9 @@ def main():
     single = len(sets) == 1
 
     t0 = time.time()
-    llm, load_args = load_llm(args.model, args.max_model_len)
+    engine = VLLMEngine(args.model, max_model_len=args.max_model_len, max_tokens=args.max_tokens)
     meta = {"model": args.model, "total_params": param_count(args.model),
-            "load_args": {k: str(v) for k, v in load_args.items()}, "few_shot": few_shot,
+            "load_args": {k: str(v) for k, v in engine.load_args.items()}, "few_shot": few_shot,
             "load_seconds": round(time.time() - t0, 1)}
 
     summary = []
@@ -201,10 +167,8 @@ def main():
         probes = [] if (args.no_probes or k > 0) else load_jsonl(args.probes)
         reqs = build_requests(puzzles, probes, few_shot)
         print(f"[{name}] {len(puzzles)} puzzles, {len(reqs)} requests")
-        sps = [sampling_params(json_schema(r["witnesses"]), args.max_tokens) for r in reqs]
         t0 = time.time()
-        outs = llm.chat([r["messages"] for r in reqs], sampling_params=sps, use_tqdm=True,
-                        chat_template_kwargs={"enable_thinking": False})
+        outs = engine.generate([r["messages"] for r in reqs], [json_schema(r["witnesses"]) for r in reqs])
         out_dir = Path(args.out) if single else Path(args.out) / name
         s = score_set(name, path, puzzles, reqs, outs, out_dir, time.time() - t0, meta)
         d = s["dev"]

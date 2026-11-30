@@ -21,4 +21,5 @@ Answered by Michiel (PART2027) on Nov 30:
 ## Technical
 
 - [ ] Extractor model (Qwen3-8B is excluded). Default: Qwen3-4B-Instruct-2507 (4.0B total, Apache 2.0, non-thinking). Alternatives: Qwen2.5-7B-Instruct (7.6B, needs both T4s), Qwen3.5-4B (5B total with the vision encoder, hybrid Gated DeltaNet architecture, needs vLLM nightly). To confirm on Kaggle.
-- [ ] Extraction over the whole prompt vs one sentence at a time: which is more robust to variations?
+- [ ] Extraction over the whole prompt vs one sentence at a time: which is more robust to variations? (v1 = one testimony at a time; ablation pending)
+- [ ] Is the hybrid better than LLM-only on the OOD sets, or do parser false negatives (confident but wrong, no flag) appear on some axis? → `notebooks/03_system_eval.ipynb`
