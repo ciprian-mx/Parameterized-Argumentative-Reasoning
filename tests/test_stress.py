@@ -1,3 +1,4 @@
+from argpart.audit import PRONOUN_START, audit_row
 from argpart.llm_extract import segment
 from argpart.ood import case_from_row
 from argpart.solver import answer_multi_label
@@ -20,6 +21,7 @@ def test_every_axis_is_consistent():
             assert r["multi_label"] == answer_multi_label(g["witnesses"], [tuple(a) for a in g["attacks"]])
             text = r["multi_label_prompt"].lower()
             assert all(w.lower() in text for w in g["witnesses"]), (axis, r["id"])
+            assert not audit_row(r), (axis, r["id"], audit_row(r))
 
 
 def test_multitarget_never_creates_a_cycle_and_cycles_do():
@@ -38,3 +40,21 @@ def test_layouts_are_rendered():
     assert {"numbered", "bullets", "no_colon", "question_first", "rule_after"} <= layouts
     numbered = next(r for r in rows if r["gold"]["layout"] == "numbered")
     assert segment(numbered["multi_label_prompt"]).testimonies[0].startswith("1. Witness")
+
+
+def test_pronoun_sentences_stay_with_their_speaker():
+    """Regression (Dec 3): the binary prompt was shuffled line by line, so "He also says
+    that X is a spy" landed after another witness's sentence and changed who attacks X."""
+    seen = 0
+    for axis in ("coref", "combo", "mega"):
+        for r in make_axis(axis, [ROW] * 30, n=30):
+            g = r["gold"]
+            utts = g["utterances"]
+            for okey in ("order_binary", "order_multi"):
+                order = g[okey]
+                for k, i in enumerate(order):
+                    sp, u = utts[i]
+                    if sp and PRONOUN_START.match(u.strip()):
+                        seen += 1
+                        assert k > 0 and utts[order[k - 1]][0] == sp, (axis, r["id"], okey)
+    assert seen > 50

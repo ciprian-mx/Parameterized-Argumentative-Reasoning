@@ -91,13 +91,39 @@ def _cap(s: str) -> str:
     return s[:1].upper() + s[1:]
 
 
+PRONOUN_LINE = re.compile(r"^(she|he|they|the same witness) also", re.I)
+
+
+def _is_pronoun(s: str) -> bool:
+    return PRONOUN_LINE.match(s.strip()) is not None
+
+
+def _insert(sp: SP, rng, item: tuple) -> None:
+    """Insert a sentence at a random place, but never between a sentence and the pronoun
+    sentence that continues it ("He also says ..." must stay right after its speaker)."""
+    ok = [i for i in range(len(sp.utts) + 1) if i == len(sp.utts) or not _is_pronoun(sp.utts[i][1])]
+    sp.utts.insert(rng.choice(ok), item)
+
+
+def _blocks(utts: list) -> list[list[int]]:
+    """Sentence indices grouped so a pronoun sentence moves together with the one before it."""
+    out: list[list[int]] = []
+    for i, (_, u) in enumerate(utts):
+        if out and _is_pronoun(u):
+            out[-1].append(i)
+        else:
+            out.append([i])
+    return out
+
+
 def render(sp: SP, rng: random.Random) -> dict:
     noun, nouns = sp.noun
     rule = (f"The following is a reasoning puzzle. {_cap(nouns)} should always be believed unless there is "
             f"believable testimony that they are {sp.phrase}.")
     order = list(range(len(sp.utts)))
-    order_b = order[:]
-    rng.shuffle(order_b)
+    blocks = _blocks(sp.utts)
+    rng.shuffle(blocks)          # the official binary prompts list the facts in another order
+    order_b = [i for b in blocks for i in b]
     if sp.query_witness:
         q_bin = f"Final question: can we believe {noun} {sp.query_witness}?"
     else:
@@ -141,6 +167,8 @@ def render(sp: SP, rng: random.Random) -> dict:
             "gold": {"witnesses": sp.witnesses, "attacks": [list(a) for a in sp.attacks],
                      # each sentence with its speaker (None = not a testimony), for auditing
                      "utterances": [[w, u] for w, u in sp.utts],
+                     # display order of the sentences in each prompt (indices into utterances)
+                     "order_binary": order_b, "order_multi": order,
                      "stmt_speakers": sp.stmt_speakers, "query_witness": sp.query_witness,
                      "layout": sp.layout, "noun": sp.noun[0], "flags": sp.flags}}
 
@@ -222,8 +250,7 @@ def t_negation(sp: SP, rng) -> SP:
     for n in _fresh(rng, sp, rng.randint(3, 6)):
         t = rng.choice(sp.witnesses)
         sp.witnesses.append(n)
-        sp.utts.insert(rng.randrange(len(sp.utts) + 1),
-                       (n, rng.choice(DENIALS).format(n=n, t=t, p=sp.phrase)))
+        _insert(sp, rng, (n, rng.choice(DENIALS).format(n=n, t=t, p=sp.phrase)))
     return sp
 
 
@@ -257,7 +284,7 @@ def t_cycles(sp: SP, rng) -> SP:
         (s,) = _fresh(rng, sp, 1)
         sp.witnesses.append(s)
         sp.attacks.append((s, s))
-        sp.utts.insert(rng.randrange(len(sp.utts) + 1), (s, f"Witness {s} says that {s} is {sp.phrase}"))
+        _insert(sp, rng, (s, f"Witness {s} says that {s} is {sp.phrase}"))
         sp.flags.append("self_attack")
     else:
         k = rng.choice([2, 3])
@@ -266,8 +293,7 @@ def t_cycles(sp: SP, rng) -> SP:
         sp.witnesses.extend(cyc)
         for i, c in enumerate(cyc):
             sp.attacks.append((c, cyc[(i + 1) % k]))
-            sp.utts.insert(rng.randrange(len(sp.utts) + 1),
-                           (c, f"Witness {c} says that {cyc[(i + 1) % k]} is {sp.phrase}"))
+            _insert(sp, rng, (c, f"Witness {c} says that {cyc[(i + 1) % k]} is {sp.phrase}"))
         # one cycle member also attacks an existing witness: that witness becomes undecided
         sp.attacks.append((cyc[0], victim))
         sp.utts = [(w, f"Witness {w} says that {cyc[1]} is {sp.phrase}, and so is {victim}" if w == cyc[0] else s)
@@ -400,7 +426,7 @@ def t_narrative(sp: SP, rng) -> SP:
     """Testimonies inside narrative paragraphs, with sentences that are not testimonies."""
     sp = _rewrite(sp, rng, NARRATIVE)
     for _ in range(max(2, len(sp.utts) // 5)):
-        sp.utts.insert(rng.randrange(len(sp.utts) + 1), (None, rng.choice(NOISE_SENTENCES)))
+        _insert(sp, rng, (None, rng.choice(NOISE_SENTENCES)))
     sp.layout = "paragraph"
     return sp
 
@@ -448,8 +474,7 @@ def t_decoys(sp: SP, rng) -> SP:
     for n in _fresh(rng, sp, rng.randint(3, 6)):
         t = rng.choice(sp.witnesses)
         sp.witnesses.append(n)
-        sp.utts.insert(rng.randrange(len(sp.utts) + 1),
-                       (n, rng.choice(DECOYS).format(n=n, t=t, p=sp.phrase)))
+        _insert(sp, rng, (n, rng.choice(DECOYS).format(n=n, t=t, p=sp.phrase)))
     return sp
 
 

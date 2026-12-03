@@ -11,91 +11,21 @@ Three checks on every puzzle, plus a human-readable review file:
    being a gold attack must be a known non-attack form (denial, question, conditional,
    retracted belief); anything else is reported as UNEXPLAINED. Every witness speaks.
    Every speaker is named in its own sentence (or the sentence starts with a pronoun).
-3. Rendering. Every sentence occurs in both prompts.
+3. Rendering. Both prompts show every sentence in the recorded display order, and a
+   pronoun sentence ("He also says that ...") comes right after a sentence by the same
+   speaker (otherwise a reader would give the attack to someone else).
 
     python scripts/audit_stress.py                 # all files in data/stress/
     python scripts/audit_stress.py --review data/stress/REVIEW.md   # + 2 smallest puzzles per axis
 """
 import argparse
 import json
-import re
 from collections import Counter
 from pathlib import Path
 
 from argpart import PROJECT_ROOT
 
-NON_ATTACK = re.compile(r"denies that|not true that|false that|rejects the claim|asks whether|\bif\b|"
-                        r"used to think|wonders whether|would be surprised", re.I)
-PRONOUN_START = re.compile(r"^(she|he|they|the same witness) also", re.I)
-
-
-def grounded_by_characteristic_function(args: list[str], attacks: list[tuple[str, str]]) -> set[str]:
-    attackers = {a: set() for a in args}
-    for x, y in attacks:
-        attackers[y].add(x)
-    s: set[str] = set()
-    while True:
-        attacked_by_s = {y for x, y in attacks if x in s}
-        nxt = {a for a in args if attackers[a] <= attacked_by_s}
-        if nxt == s:
-            return s
-        s = nxt
-
-
-def mentions(name: str, text: str) -> int:
-    return len(re.findall(rf"(?<![\w-]){re.escape(name.lower())}(?![\w-])", text.lower()))
-
-
-def name_counter(names: list[str]):
-    """Counts of every witness name in a sentence, with one regex (longest names first)."""
-    pat = re.compile(r"(?<![\w-])(" + "|".join(sorted((re.escape(n.lower()) for n in names), key=len, reverse=True))
-                     + r")(?![\w-])")
-    canon = {n.lower(): n for n in names}
-    return lambda text: Counter(canon[m] for m in pat.findall(text.lower()))
-
-
-def audit_row(r: dict) -> list[str]:
-    g = r["gold"]
-    w, att = g["witnesses"], [tuple(a) for a in g["attacks"]]
-    utts = g["utterances"]
-    problems = []
-    # 1. second solver
-    ext = grounded_by_characteristic_function(w, att)
-    if {x.lower() for x in ext} != {x.lower() for x in r["multi_label"]}:
-        problems.append("SOLVER_T2")
-    if g["query_witness"]:
-        b = "yes" if g["query_witness"] in ext else "no"
-    else:
-        b = "yes" if any(s in ext for s in g["stmt_speakers"]) else "no"
-    if b != r["binary"]:
-        problems.append("SOLVER_T1")
-    # 2. text vs graph
-    count = name_counter(w)
-    named = [(sp, u, count(u)) for sp, u in utts]
-    edges = set(att)
-    for a, t in att:
-        if not any(sp == a and c[t] >= (2 if a == t else 1) for sp, u, c in named):
-            problems.append(f"EDGE_WITHOUT_TEXT {a}->{t}")
-    for sp, u, c in named:
-        if sp is None:
-            if c:
-                problems.append("NOISE_NAMES_A_WITNESS")
-            continue
-        if not c[sp] and not PRONOUN_START.match(u):
-            problems.append(f"SPEAKER_NOT_IN_SENTENCE {sp}")
-        for x in c:
-            if x != sp and (sp, x) not in edges and not NON_ATTACK.search(" ".join(u.split())):
-                problems.append(f"UNEXPLAINED {sp} mentions {x}: {u[:80]}")
-    if set(w) - {sp for sp, _ in utts}:
-        problems.append("SILENT_WITNESS")
-    # 3. rendering
-    flat = {k: " ".join(r[k].split()).lower() for k in ("binary_prompt", "multi_label_prompt")}
-    for _, u in utts:
-        for key in ("binary_prompt", "multi_label_prompt"):
-            if " ".join(u.split()).lower() not in flat[key]:
-                problems.append(f"NOT_RENDERED in {key}: {u[:60]}")
-                break
-    return problems
+from argpart.audit import audit_row, grounded_by_characteristic_function, mentions
 
 
 def review(rows_by_axis: dict, path: Path) -> None:

@@ -32,36 +32,40 @@ IN = believed by the grounded solver. Read the sentence, decide yourself, compar
 - **IN (Task 2 gold):** Fenturnik, Moxulmtal, Nikulmdro, Ulmturfen
 - **Task 1:** Final question: can we believe that the flight was canceled? → about **Quixvosdro** → gold **no**
 
-## combo · `stress-combo-018` (layout: bullets; combo:layout, combo:nonce, combo:vocabulary)
+## combo · `stress-combo-012` (layout: rule_after; lowercase, combo:nonce, combo:hardnames, combo:layout)
 
 | # | Sentence | Speaker | Gold label |
 |---|---|---|---|
-| 1 | Source Kamara skrees that the suspect unlocked the door | Kamara | no attack |
-| 2 | Source Trenton zorks that Kamara is snorvish | Trenton | attacks Kamara |
-| 3 | Source Soraya skrees that Trenton is snorvish | Soraya | attacks Trenton |
-| 4 | Source Cooper trindles that Soraya is snorvish | Cooper | attacks Soraya |
-| 5 | Source Rowan skrees that Cooper is snorvish | Rowan | attacks Cooper |
-| 6 | Source Ian vorps that Rowan is snorvish | Ian | attacks Rowan |
+| 1 | Witness zoë ionescu vorps that dr. stella popescu is a zibbler | zoë ionescu | attacks dr. stella popescu |
+| 2 | Witness nuño müller skrees that ayşe popescu is a zibbler | nuño müller | attacks ayşe popescu |
+| 3 | Witness dr. stella popescu skrees that maría josé müller is a zibbler | dr. stella popescu | attacks maría josé müller |
+| 4 | Witness maría josé müller glimmers that thảo dąbrowski is a zibbler | maría josé müller | attacks thảo dąbrowski |
+| 5 | Witness zoë nguyễn plimbs that thảo dąbrowski is a zibbler | zoë nguyễn | attacks thảo dąbrowski |
+| 6 | Witness björn ó briain vorps that thảo dąbrowski is a zibbler | björn ó briain | attacks thảo dąbrowski |
+| 7 | Witness thảo dąbrowski plimbs that the flight was canceled | thảo dąbrowski | no attack |
+| 8 | Witness ayşe popescu glimmers that thảo dąbrowski is a zibbler | ayşe popescu | attacks thảo dąbrowski |
+
+- **IN (Task 2 gold):** björn ó briain, maría josé müller, nuño müller, zoë ionescu, zoë nguyễn
+- **Task 1:** Final question: can we believe that the flight was canceled? → about **thảo dąbrowski** → gold **no**
+
+## combo · `stress-combo-018` (layout: paragraph; combo:nonce, combo:coref, combo:multiline)
+
+| # | Sentence | Speaker | Gold label |
+|---|---|---|---|
+| 1 | Witness Kamara skrees that the suspect unlocked the door | Kamara | no attack |
+| 2 | Witness Trenton says that the sensor detected motion | Trenton | no attack |
+| 3 | He also says that Kamara is trevulous | Trenton | attacks Kamara |
+| 4 | Witness Soraya says that the lights were left on | Soraya | no attack |
+| 5 | They also say that Trenton is trevulous | Soraya | attacks Trenton |
+| 6 | Witness Cooper says that the phone battery is dead | Cooper | no attack |
+| 7 | He also says that Soraya is trevulous | Cooper | attacks Soraya |
+| 8 | Witness Rowan says that the defendant threatened the victim | Rowan | no attack |
+| 9 | The same witness also says that Cooper is trevulous | Rowan | attacks Cooper |
+| 10 | Witness Ian says that the defendant deleted the files | Ian | no attack |
+| 11 | They also say that Rowan is trevulous | Ian | attacks Rowan |
 
 - **IN (Task 2 gold):** Cooper, Ian, Trenton
 - **Task 1:** Final question: can we believe that the suspect unlocked the door? → about **Kamara** → gold **no**
-
-## combo · `stress-combo-002` (layout: lines; mixedcase, combo:hardnames, combo:nonce, combo:vocabulary)
-
-| # | Sentence | Speaker | Gold label |
-|---|---|---|---|
-| 1 | Expert Mrs. Maxine Ó Briain glimmers that Mr. Caleb Ionescu is blorfish | Mrs. Maxine Ó Briain | attacks Mr. Caleb Ionescu |
-| 2 | Expert Mr. Caleb Ionescu glimmers that Prof. Mariah O'Neil is blorfish | Mr. Caleb Ionescu | attacks Prof. Mariah O'Neil |
-| 3 | Expert Ngozi Ó Briain zorks that Ion-Andrei Müller is blorfish | Ngozi Ó Briain | attacks Ion-Andrei Müller |
-| 4 | Expert Mrs. Liora Müller vorps that Mrs. Maxine Ó Briain is blorfish | Mrs. Liora Müller | attacks Mrs. Maxine Ó Briain |
-| 5 | Expert Dr. Caitlyn van der Berg zorks that Mrs. Liora Müller is blorfish | Dr. Caitlyn van der Berg | attacks Mrs. Liora Müller |
-| 6 | Expert W. D. Popescu zorks that Ngozi Ó Briain is blorfish | W. D. Popescu | attacks Ngozi Ó Briain |
-| 7 | Expert Prof. Mariah O'Neil trindles that the witness was threatened | Prof. Mariah O'Neil | no attack |
-| 8 | Expert Dr. Avani Dąbrowski glimmers that Cassie is unworthy of belief | Dr. Avani Dąbrowski | no attack |
-| 9 | Expert Ion-Andrei Müller vorps that Dr. Avani Dąbrowski is blorfish | Ion-Andrei Müller | attacks Dr. Avani Dąbrowski |
-
-- **IN (Task 2 gold):** Dr. Caitlyn van der Berg, Ion-Andrei Müller, Mrs. Maxine Ó Briain, Prof. Mariah O'Neil, W. D. Popescu
-- **Task 1:** Final question: can we believe that the witness was threatened? → about **Prof. Mariah O'Neil** → gold **yes**
 
 ## content · `stress-content-018` (layout: lines; -)
 
@@ -97,16 +101,16 @@ IN = believed by the grounded solver. Read the sentence, decide yourself, compar
 | # | Sentence | Speaker | Gold label |
 |---|---|---|---|
 | 1 | Witness Kamara says that the suspect unlocked the door | Kamara | no attack |
-| 2 | Witness Trenton says that the note was written that morning | Trenton | no attack |
-| 3 | She also says that Kamara is lying | Trenton | attacks Kamara |
-| 4 | Witness Soraya says that the glass was broken from inside | Soraya | no attack |
-| 5 | She also says that Trenton is lying | Soraya | attacks Trenton |
-| 6 | Witness Cooper says that the phone call was recorded | Cooper | no attack |
+| 2 | Witness Trenton says that the statement was misunderstood | Trenton | no attack |
+| 3 | They also say that Kamara is lying | Trenton | attacks Kamara |
+| 4 | Witness Soraya says that the will was changed | Soraya | no attack |
+| 5 | He also says that Trenton is lying | Soraya | attacks Trenton |
+| 6 | Witness Cooper says that the defendant is guilty | Cooper | no attack |
 | 7 | She also says that Soraya is lying | Cooper | attacks Soraya |
-| 8 | Witness Rowan says that the hotel booking was confirmed | Rowan | no attack |
-| 9 | The same witness also says that Cooper is lying | Rowan | attacks Cooper |
-| 10 | Witness Ian says that the photograph was taken yesterday | Ian | no attack |
-| 11 | He also says that Rowan is lying | Ian | attacks Rowan |
+| 8 | Witness Rowan says that the medicine caused the death | Rowan | no attack |
+| 9 | He also says that Cooper is lying | Rowan | attacks Cooper |
+| 10 | Witness Ian says that the glass was broken from inside | Ian | no attack |
+| 11 | She also says that Rowan is lying | Ian | attacks Rowan |
 
 - **IN (Task 2 gold):** Cooper, Ian, Trenton
 - **Task 1:** Final question: can we believe that the suspect unlocked the door? → about **Kamara** → gold **no**
@@ -116,17 +120,17 @@ IN = believed by the grounded solver. Read the sentence, decide yourself, compar
 | # | Sentence | Speaker | Gold label |
 |---|---|---|---|
 | 1 | Witness Amity says that the flight was canceled | Amity | no attack |
-| 2 | Witness Lucian says that the defendant destroyed evidence | Lucian | no attack |
-| 3 | The same witness also says that Amity is a saboteur | Lucian | attacks Amity |
-| 4 | Witness Alessia says that the alarm was disabled manually | Alessia | no attack |
-| 5 | The same witness also says that Lucian is a saboteur | Alessia | attacks Lucian |
-| 6 | Witness Elysia says that the passport was altered | Elysia | no attack |
-| 7 | They also say that Alessia is a saboteur | Elysia | attacks Alessia |
-| 8 | Witness Charlotte says that Amity is a saboteur | Charlotte | attacks Amity |
-| 9 | Witness Lincoln says that the defendant altered the document | Lincoln | no attack |
-| 10 | She also says that Charlotte is a saboteur | Lincoln | attacks Charlotte |
-| 11 | Witness Leo says that the witness saw the event | Leo | no attack |
-| 12 | He also says that Lincoln is a saboteur | Leo | attacks Lincoln |
+| 2 | Witness Lucian says that Amity is a saboteur | Lucian | attacks Amity |
+| 3 | Witness Alessia says that the glass was broken from inside | Alessia | no attack |
+| 4 | She also says that Lucian is a saboteur | Alessia | attacks Lucian |
+| 5 | Witness Elysia says that the water is safe to drink | Elysia | no attack |
+| 6 | He also says that Alessia is a saboteur | Elysia | attacks Alessia |
+| 7 | Witness Charlotte says that the apology was sincere | Charlotte | no attack |
+| 8 | She also says that Amity is a saboteur | Charlotte | attacks Amity |
+| 9 | Witness Lincoln says that the defendant was at the scene | Lincoln | no attack |
+| 10 | They also say that Charlotte is a saboteur | Lincoln | attacks Charlotte |
+| 11 | Witness Leo says that the visitor arrived before noon | Leo | no attack |
+| 12 | The same witness also says that Lincoln is a saboteur | Leo | attacks Lincoln |
 
 - **IN (Task 2 gold):** Charlotte, Elysia, Leo, Lucian
 - **Task 1:** Final question: can we believe that the flight was canceled? → about **Amity** → gold **no**
@@ -165,16 +169,34 @@ IN = believed by the grounded solver. Read the sentence, decide yourself, compar
 - **IN (Task 2 gold):** Cooper, Ian
 - **Task 1:** Final question: can we believe that the suspect unlocked the door? → about **Kamara** → gold **no**
 
+## decoys · `stress-decoys-018` (layout: lines; -)
+
+| # | Sentence | Speaker | Gold label |
+|---|---|---|---|
+| 1 | Witness Kamara says that the suspect unlocked the door | Kamara | no attack |
+| 2 | Witness Trenton says that Kamara is lying | Trenton | attacks Kamara |
+| 3 | Witness Soraya says that Trenton is lying | Soraya | attacks Trenton |
+| 4 | Witness Cooper says that Soraya is lying | Cooper | attacks Soraya |
+| 5 | Witness Hester asks whether Kamara is lying | Hester | no attack |
+| 6 | Witness Rowan says that Cooper is lying | Rowan | attacks Cooper |
+| 7 | Witness Gideon used to think that Ian was lying, but no longer does | Gideon | no attack |
+| 8 | Witness Dorian used to think that Cooper was lying, but no longer does | Dorian | no attack |
+| 9 | Witness Jolene used to think that Gideon was lying, but no longer does | Jolene | no attack |
+| 10 | Witness Ian says that Rowan is lying | Ian | attacks Rowan |
+
+- **IN (Task 2 gold):** Cooper, Dorian, Gideon, Hester, Ian, Jolene, Trenton
+- **Task 1:** Final question: can we believe that the suspect unlocked the door? → about **Kamara** → gold **no**
+
 ## decoys · `stress-decoys-012` (layout: lines; -)
 
 | # | Sentence | Speaker | Gold label |
 |---|---|---|---|
-| 1 | Witness Calia says that Stella is fabricating | Calia | attacks Stella |
-| 2 | Witness Kaliyah says that Joshua is fabricating | Kaliyah | attacks Joshua |
-| 3 | Witness Stella says that Tahlia is fabricating | Stella | attacks Tahlia |
-| 4 | Witness Ambrose asks whether Nikolas is fabricating | Ambrose | no attack |
-| 5 | Witness Tahlia says that Anthony is fabricating | Tahlia | attacks Anthony |
-| 6 | Witness Florin asks whether Calia is fabricating | Florin | no attack |
+| 1 | Witness Ambrose says that if Nikolas is fabricating, the case collapses | Ambrose | no attack |
+| 2 | Witness Florin used to think that Calia was fabricating, but no longer does | Florin | no attack |
+| 3 | Witness Calia says that Stella is fabricating | Calia | attacks Stella |
+| 4 | Witness Kaliyah says that Joshua is fabricating | Kaliyah | attacks Joshua |
+| 5 | Witness Stella says that Tahlia is fabricating | Stella | attacks Tahlia |
+| 6 | Witness Tahlia says that Anthony is fabricating | Tahlia | attacks Anthony |
 | 7 | Witness Radu used to think that Marigold was fabricating, but no longer does | Radu | no attack |
 | 8 | Witness Nikolas says that Anthony is fabricating | Nikolas | attacks Anthony |
 | 9 | Witness Marigold says that Anthony is fabricating | Marigold | attacks Anthony |
@@ -183,26 +205,6 @@ IN = believed by the grounded solver. Read the sentence, decide yourself, compar
 
 - **IN (Task 2 gold):** Ambrose, Calia, Florin, Kaliyah, Marigold, Nikolas, Radu, Tahlia
 - **Task 1:** Final question: can we believe that the flight was canceled? → about **Anthony** → gold **no**
-
-## decoys · `stress-decoys-018` (layout: lines; -)
-
-| # | Sentence | Speaker | Gold label |
-|---|---|---|---|
-| 1 | Witness Beatrix asks whether Trenton is lying | Beatrix | no attack |
-| 2 | Witness Quentin asks whether Radu is lying | Quentin | no attack |
-| 3 | Witness Kamara says that the suspect unlocked the door | Kamara | no attack |
-| 4 | Witness Trenton says that Kamara is lying | Trenton | attacks Kamara |
-| 5 | Witness Dorian says that if Quentin is lying, the case collapses | Dorian | no attack |
-| 6 | Witness Soraya says that Trenton is lying | Soraya | attacks Trenton |
-| 7 | Witness Cooper says that Soraya is lying | Cooper | attacks Soraya |
-| 8 | Witness Radu used to think that Trenton was lying, but no longer does | Radu | no attack |
-| 9 | Witness Leopold used to think that Rowan was lying, but no longer does | Leopold | no attack |
-| 10 | Witness Rowan says that Cooper is lying | Rowan | attacks Cooper |
-| 11 | Witness Gideon used to think that Ian was lying, but no longer does | Gideon | no attack |
-| 12 | Witness Ian says that Rowan is lying | Ian | attacks Rowan |
-
-- **IN (Task 2 gold):** Beatrix, Cooper, Dorian, Gideon, Ian, Leopold, Quentin, Radu, Trenton
-- **Task 1:** Final question: can we believe that the suspect unlocked the door? → about **Kamara** → gold **no**
 
 ## hardnames · `stress-hardnames-018` (layout: lines; lowercase)
 
@@ -1344,44 +1346,44 @@ IN = believed by the grounded solver. Read the sentence, decide yourself, compar
 - **IN (Task 2 gold):** Charlotte, Elysia, Leo, Lucian
 - **Task 1:** Final question: can we believe that the flight was canceled? → about **Amity** → gold **no**
 
-## mega · `stress-mega-018` (layout: lines; mega:multitarget, mega:coref, mega:alien, mega:reported, mega:lines)
+## mega · `stress-mega-018` (layout: lines; mixedcase, mega:multitarget, mega:coref, mega:hardnames, mega:noise, mega:lines)
 
 | # | Sentence | Speaker | Gold label |
 |---|---|---|---|
-| 1 | According to Kaeliolio, the suspect unlocked the door | Kaeliolio | no attack |
-| 2 | According to Kaeulmfen, the flight departed on time | Kaeulmfen | no attack |
-| 3 | They also say that Kaeliolio is a zibbler | Kaeulmfen | attacks Kaeliolio |
-| 4 | According to Drotalvem, the defendant possessed the key | Drotalvem | no attack |
-| 5 | The same witness also skrees that Kaeulmfen is lying and that Kaeliolio is lying too | Drotalvem | attacks Kaeulmfen, Kaeliolio |
-| 6 | Blarup's claim: the server crashed | Blarup | no attack |
-| 7 | The same witness also plimbs that Drotalvem is a zibbler | Blarup | attacks Drotalvem |
-| 8 | "The window was open," said Vosvempel | Vosvempel | no attack |
-| 9 | He also trindles that Blarup is lying and that Kaeulmfen is lying too | Vosvempel | attacks Blarup, Kaeulmfen |
-| 10 | According to Rupvosquix, the account was hacked | Rupvosquix | no attack |
-| 11 | He also skrees that Vosvempel is lying and that Blarup is lying too | Rupvosquix | attacks Vosvempel, Blarup |
+| 1 | WITNESS PROF. KAMARA DĄBROWSKI PLIMBS THAT THE SUSPECT UNLOCKED THE DOOR | Prof. Kamara Dąbrowski | no attack |
+| 2 | Witness Nuño O'Neil vorps that the witness was brbied | Nuño O'Neil | no attack |
+| 3 | The same witness also glmimers that Prof. Kamara Dąbrowski is a glimmerkin | Nuño O'Neil | attacks Prof. Kamara Dąbrowski |
+| 4 | Witness Zoë Müller glimmers that the suspcet fled the city | Zoë Müller | no attack |
+| 5 | THEY ALSO SAY THAT NUÑO O'NEIL IS LYING AND THAT PROF. KAMARA DĄBROWSKI IS LYING TOO | Zoë Müller | attacks Nuño O'Neil, Prof. Kamara Dąbrowski |
+| 6 | Witness Björn O'Neil glimmers that the meeting was canceled | Björn O'Neil | no attack |
+| 7 | SHE ALSO ZORKS THAT ZOË MÜLLER IS LYING, AND SO IS PROF. KAMARA DĄBROWSKI | Björn O'Neil | attacks Zoë Müller, Prof. Kamara Dąbrowski |
+| 8 | Witness   Mrs. Rowan van der Berg zorks  that  the suspect knew the code | Mrs. Rowan van der Berg | no attack |
+| 9 | They also say that Björn O'Neil is a glimmerikn | Mrs. Rowan van der Berg | attacks Björn O'Neil |
+| 10 | Witness Mrs. Ian Dąbrowski zokrs that the signal came from the basement | Mrs. Ian Dąbrowski | no attack |
+| 11 | He also skrees  that  Mrs. Rowan van der Berg is lying, and so is Zoë Müller | Mrs. Ian Dąbrowski | attacks Mrs. Rowan van der Berg, Zoë Müller |
 
-- **IN (Task 2 gold):** Drotalvem, Rupvosquix
-- **Task 1:** Final question: can we believe that the suspect unlocked the door? → about **Kaeliolio** → gold **no**
+- **IN (Task 2 gold):** Björn O'Neil, Mrs. Ian Dąbrowski, Nuño O'Neil
+- **Task 1:** Final question: can we believe that the suspect unlocked the door? → about **Prof. Kamara Dąbrowski** → gold **no**
 
-## mega · `stress-mega-093` (layout: multi; mega:multitarget, mega:negation, mega:alien, mega:noise, mega:multi)
+## mega · `stress-mega-002` (layout: multi; mixedcase, mega:multitarget, mega:negation, mega:hardnames, mega:reported, mega:multi)
 
 | # | Sentence | Speaker | Gold label |
 |---|---|---|---|
-| 1 | Witness Vosbla trindles that it is not true that Zortal is a saboteur | Vosbla | no attack |
-| 2 | WITNESS FENTAL REJECTS THE CLAIM THAT TALTURBRY IS A SABOTEUR | Fental | no attack |
-| 3 | Witness Zortal trindles that the flight was canceled | Zortal | no attack |
-| 4 | Witness Jinkae zokrs that Zortal is a saboteur and that Talmox is a saboteur too | Jinkae | attacks Zortal, Talmox |
-| 5 | Witness Talturfen rejects the claim that Ulmtur is a saboteur | Talturfen | no attack |
-| 6 | Witness Talturbry srkees that Jinkae is snorvish | Talturbry | attacks Jinkae |
-| 7 | Witness Jinvosmox vorps that Talturbry is snorvish | Jinvosmox | attacks Talturbry |
-| 8 | Witness Ulmjin skrees that Zortal is snorvish | Ulmjin | attacks Zortal |
-| 9 | WITNESS ULMTUR SKREES THAT ULMJIN IS A SABOTEUR, AND SO IS ZORTAL | Ulmtur | attacks Ulmjin, Zortal |
-| 10 | WITNESS LIOLIO REJECTS THE CLAIM THAT JINKAE IS A SABOTEUR | Liolio | no attack |
-| 11 | Witness Liomoxkae denies that Jinvosmox is a sabotuer | Liomoxkae | no attack |
-| 12 | Witness Talmox zorks that Ulmtur is a saboteur and that Ulmjin is a saboteur too | Talmox | attacks Ulmtur, Ulmjin |
+| 1 | According to Đorđe Ionescu, Ayşe van der Berg is trevulous | Đorđe Ionescu | attacks Ayşe van der Berg |
+| 2 | Witness Ayşe Nguyễn denies that Mrs. Sawyer Ó Briain is unworthy of belief | Ayşe Nguyễn | no attack |
+| 3 | Ayşe van der Berg's claim: Łukasz Dąbrowski is trevulous | Ayşe van der Berg | attacks Łukasz Dąbrowski |
+| 4 | "Mrs. Sawyer Ó Briain is trevulous," said L. K. Ó Briain | L. K. Ó Briain | attacks Mrs. Sawyer Ó Briain |
+| 5 | L. K. van der Berg's claim: Đorđe Ionescu is unworthy of belief and that Łukasz Dąbrowski is unworthy of belief too | L. K. van der Berg | attacks Đorđe Ionescu, Łukasz Dąbrowski |
+| 6 | It is claimed by Ștefan Ionescu that it is false that Mrs. Wren O'Neil is unworthy of belief | Ștefan Ionescu | no attack |
+| 7 | Prof. Caitlyn Popescu stated: "L. K. van der Berg is unworthy of belief and that Łukasz Dąbrowski is unworthy of belief too" | Prof. Caitlyn Popescu | attacks L. K. van der Berg, Łukasz Dąbrowski |
+| 8 | It was Mrs. Wren O'Neil who said that L. K. Ó Briain is unworthy of belief and that Søren Ó Briain is unworthy of belief too | Mrs. Wren O'Neil | attacks L. K. Ó Briain, Søren Ó Briain |
+| 9 | It is claimed by Łukasz Dąbrowski that the witness was threatened | Łukasz Dąbrowski | no attack |
+| 10 | Søren Ó Briain's claim: Cassie is unworthy of belief | Søren Ó Briain | no attack |
+| 11 | "Søren Ó Briain is trevulous," said Mrs. Sawyer Ó Briain | Mrs. Sawyer Ó Briain | attacks Søren Ó Briain |
+| 12 | According to M. W. Nguyễn, it is not true that Ayşe Nguyễn is unworthy of belief | M. W. Nguyễn | no attack |
 
-- **IN (Task 2 gold):** Fental, Jinkae, Jinvosmox, Liolio, Liomoxkae, Talturfen, Ulmtur, Vosbla
-- **Task 1:** Final question: can we believe that the flight was canceled? → about **Zortal** → gold **no**
+- **IN (Task 2 gold):** Ayşe Nguyễn, M. W. Nguyễn, Mrs. Sawyer Ó Briain, Mrs. Wren O'Neil, Prof. Caitlyn Popescu, Đorđe Ionescu, Ștefan Ionescu
+- **Task 1:** Final question: can we believe that the witness was threatened? → about **Łukasz Dąbrowski** → gold **no**
 
 ## multiline · `stress-multiline-018` (layout: paragraph; -)
 
@@ -1445,14 +1447,14 @@ IN = believed by the grounded solver. Read the sentence, decide yourself, compar
 
 | # | Sentence | Speaker | Gold label |
 |---|---|---|---|
-| 1 | Witness Kamara, who arrived late, testified that the suspect unlocked the door | Kamara | no attack |
-| 2 | When asked, Trenton replied that Kamara is lying | Trenton | attacks Kamara |
-| 3 | A phone rang somewhere in the room | — | not a testimony |
-| 4 | When asked, Soraya replied that Trenton is lying | Soraya | attacks Trenton |
-| 5 | Witness Cooper, who arrived late, testified that Soraya is lying | Cooper | attacks Soraya |
+| 1 | Later, witness Kamara insisted that the suspect unlocked the door | Kamara | no attack |
+| 2 | Several reporters were waiting outside | — | not a testimony |
+| 3 | When asked, Trenton replied that Kamara is lying | Trenton | attacks Kamara |
+| 4 | Witness Soraya told the court that Trenton is lying | Soraya | attacks Trenton |
+| 5 | When asked, Cooper replied that Soraya is lying | Cooper | attacks Soraya |
 | 6 | Witness Rowan, who arrived late, testified that Cooper is lying | Rowan | attacks Cooper |
-| 7 | Witness Ian told the court that Rowan is lying | Ian | attacks Rowan |
-| 8 | Nobody objected to this | — | not a testimony |
+| 7 | When asked, Ian replied that Rowan is lying | Ian | attacks Rowan |
+| 8 | A phone rang somewhere in the room | — | not a testimony |
 
 - **IN (Task 2 gold):** Cooper, Ian, Trenton
 - **Task 1:** Final question: can we believe that the suspect unlocked the door? → about **Kamara** → gold **no**
@@ -1462,14 +1464,14 @@ IN = believed by the grounded solver. Read the sentence, decide yourself, compar
 | # | Sentence | Speaker | Gold label |
 |---|---|---|---|
 | 1 | Witness Amity, who arrived late, testified that the flight was canceled | Amity | no attack |
-| 2 | Several reporters were waiting outside | — | not a testimony |
-| 3 | When asked, Lucian replied that Amity is a saboteur | Lucian | attacks Amity |
-| 4 | Several reporters were waiting outside | — | not a testimony |
-| 5 | Later, witness Alessia insisted that Lucian is a saboteur | Alessia | attacks Lucian |
-| 6 | Witness Elysia, who arrived late, testified that Alessia is a saboteur | Elysia | attacks Alessia |
-| 7 | Witness Charlotte told the court that Amity is a saboteur | Charlotte | attacks Amity |
-| 8 | Witness Lincoln told the court that Charlotte is a saboteur | Lincoln | attacks Charlotte |
-| 9 | Witness Leo told the court that Lincoln is a saboteur | Leo | attacks Lincoln |
+| 2 | When asked, Lucian replied that Amity is a saboteur | Lucian | attacks Amity |
+| 3 | When asked, Alessia replied that Lucian is a saboteur | Alessia | attacks Lucian |
+| 4 | It was raining heavily that evening | — | not a testimony |
+| 5 | Witness Elysia told the court that Alessia is a saboteur | Elysia | attacks Alessia |
+| 6 | Nobody objected to this | — | not a testimony |
+| 7 | Witness Charlotte, who arrived late, testified that Amity is a saboteur | Charlotte | attacks Amity |
+| 8 | Witness Lincoln, who arrived late, testified that Charlotte is a saboteur | Lincoln | attacks Charlotte |
+| 9 | When asked, Leo replied that Lincoln is a saboteur | Leo | attacks Lincoln |
 
 - **IN (Task 2 gold):** Charlotte, Elysia, Leo, Lucian
 - **Task 1:** Final question: can we believe that the flight was canceled? → about **Amity** → gold **no**
@@ -1478,19 +1480,18 @@ IN = believed by the grounded solver. Read the sentence, decide yourself, compar
 
 | # | Sentence | Speaker | Gold label |
 |---|---|---|---|
-| 1 | Witness Amity says that the flight was canceled | Amity | no attack |
-| 2 | Witness Lucian says that Amity is a saboteur | Lucian | attacks Amity |
-| 3 | Witness Alessia says that Lucian is a saboteur | Alessia | attacks Lucian |
-| 4 | Witness Beatrix denies that Leo is a saboteur | Beatrix | no attack |
-| 5 | Witness Elysia says that Alessia is a saboteur | Elysia | attacks Alessia |
-| 6 | Witness Esme denies that Alessia is a saboteur | Esme | no attack |
-| 7 | Witness Charlotte says that Amity is a saboteur | Charlotte | attacks Amity |
-| 8 | Witness Lincoln says that Charlotte is a saboteur | Lincoln | attacks Charlotte |
-| 9 | Witness Petra says that it is false that Lincoln is a saboteur | Petra | no attack |
-| 10 | Witness Radu denies that Amity is a saboteur | Radu | no attack |
-| 11 | Witness Leo says that Lincoln is a saboteur | Leo | attacks Lincoln |
+| 1 | Witness Ignatius says that it is not true that Elysia is a saboteur | Ignatius | no attack |
+| 2 | Witness Amity says that the flight was canceled | Amity | no attack |
+| 3 | Witness Lucian says that Amity is a saboteur | Lucian | attacks Amity |
+| 4 | Witness Florin rejects the claim that Amity is a saboteur | Florin | no attack |
+| 5 | Witness Alessia says that Lucian is a saboteur | Alessia | attacks Lucian |
+| 6 | Witness Elysia says that Alessia is a saboteur | Elysia | attacks Alessia |
+| 7 | Witness Cosmin says that it is false that Alessia is a saboteur | Cosmin | no attack |
+| 8 | Witness Charlotte says that Amity is a saboteur | Charlotte | attacks Amity |
+| 9 | Witness Lincoln says that Charlotte is a saboteur | Lincoln | attacks Charlotte |
+| 10 | Witness Leo says that Lincoln is a saboteur | Leo | attacks Lincoln |
 
-- **IN (Task 2 gold):** Beatrix, Charlotte, Elysia, Esme, Leo, Lucian, Petra, Radu
+- **IN (Task 2 gold):** Charlotte, Cosmin, Elysia, Florin, Ignatius, Leo, Lucian
 - **Task 1:** Final question: can we believe that the flight was canceled? → about **Amity** → gold **no**
 
 ## negation · `stress-negation-002` (layout: lines; -)
@@ -1499,15 +1500,15 @@ IN = believed by the grounded solver. Read the sentence, decide yourself, compar
 |---|---|---|---|
 | 1 | Witness Maxine says that Caleb is unworthy of belief | Maxine | attacks Caleb |
 | 2 | Witness Caleb says that Mariah is unworthy of belief | Caleb | attacks Mariah |
-| 3 | Witness Lincoln says that Sawyer is unworthy of belief | Lincoln | attacks Sawyer |
-| 4 | Witness Liora says that Maxine is unworthy of belief | Liora | attacks Maxine |
-| 5 | Witness Ambrose says that it is not true that Mariah is unworthy of belief | Ambrose | no attack |
-| 6 | Witness Caitlyn says that Liora is unworthy of belief | Caitlyn | attacks Liora |
-| 7 | Witness Wren says that Lincoln is unworthy of belief | Wren | attacks Lincoln |
-| 8 | Witness Mariah says that the witness was threatened | Mariah | no attack |
-| 9 | Witness Florin denies that Mariah is unworthy of belief | Florin | no attack |
-| 10 | Witness Avani says that Cassie is unworthy of belief | Avani | no attack |
-| 11 | Witness Ignatius says that it is false that Liora is unworthy of belief | Ignatius | no attack |
+| 3 | Witness Ignatius says that it is false that Florin is unworthy of belief | Ignatius | no attack |
+| 4 | Witness Ambrose says that it is false that Mariah is unworthy of belief | Ambrose | no attack |
+| 5 | Witness Florin denies that Mariah is unworthy of belief | Florin | no attack |
+| 6 | Witness Lincoln says that Sawyer is unworthy of belief | Lincoln | attacks Sawyer |
+| 7 | Witness Liora says that Maxine is unworthy of belief | Liora | attacks Maxine |
+| 8 | Witness Caitlyn says that Liora is unworthy of belief | Caitlyn | attacks Liora |
+| 9 | Witness Wren says that Lincoln is unworthy of belief | Wren | attacks Lincoln |
+| 10 | Witness Mariah says that the witness was threatened | Mariah | no attack |
+| 11 | Witness Avani says that Cassie is unworthy of belief | Avani | no attack |
 | 12 | Witness Sawyer says that Avani is unworthy of belief | Sawyer | attacks Avani |
 
 - **IN (Task 2 gold):** Ambrose, Caitlyn, Florin, Ignatius, Mariah, Maxine, Sawyer, Wren
