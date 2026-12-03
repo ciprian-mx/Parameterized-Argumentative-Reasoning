@@ -100,3 +100,9 @@ Each decision comes with its rationale; the text is meant for the *System descri
 - `scripts/validate_submission.py`: file name, UTF-8, JSON per line, duplicate / unknown / missing ids, yes/no, names present in the puzzle. Notebook 03's sample_test predictions: 0 errors, 0 warnings.
 - The vLLM version is recorded in every `scores.json`; the version used for the stress run is pinned for test day.
 
+## D17 · Crazy tier (Sergiu: "take the difficulty up a good notch")
+
+- Six more stress axes: `alien` (invented names + attack word + verbs), `reported` (speaker after the sentence, quotes, passive), `narrative` (testimonies inside paragraphs with sentences that are not testimonies), `noise` (typos in verbs and attack phrases, never in names; shouting; extra spaces), `decoys`, `mega` (5 shifts at once, applied in a compatible order).
+- Gold convention for `decoys`: mentioning an accusation without making it is **not** an attack — questions ("asks whether Y is lying"), conditionals ("if Y is lying, the case collapses"), retracted beliefs ("used to think that Y was lying, but no longer does"), wondering, hypothetical surprise.
+- A typo inside the queried statement (`noise`, `mega`) is kept on purpose: it exercises the Task 1 LLM fallback.
+

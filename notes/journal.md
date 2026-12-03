@@ -55,4 +55,5 @@
 - Stage 0 done (D16): disk cache + resumable runs, per-puzzle crash isolation, bounded Task 1 fallback (enum schema), submission validator (sample_test predictions valid), vLLM version recorded.
 - Stage 1: stress suite generator (`src/argpart/stress.py`, `scripts/make_stress.py`): 13 axes, 1,220 puzzles (incl. 20 with 533–987 witnesses); gold conventions D15. Parser: fails on every axis but flags every puzzle; with a fake model, no crash on any axis. 64 tests.
 - Next: `notebooks/04_stress_eval.ipynb` on Colab (L4, cache on Drive).
+- Crazy tier added (D17): 6 more axes, 600 puzzles. Notebook 04 is now one full evaluation: regression (50 dev + 30 per OOD set) → 12 stress axes → 6 crazy axes → huge; about 86,000 model calls (~2.5 h on an L4), cached on Google Drive.
 

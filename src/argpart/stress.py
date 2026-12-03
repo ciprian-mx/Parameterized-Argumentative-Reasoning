@@ -30,13 +30,16 @@ Gold conventions (decisions D15-D17 in notes/decisions.md):
 from __future__ import annotations
 
 import random
+import re
 from dataclasses import dataclass, field
 
 from .ood import Case, case_from_row
 from .solver import answer_multi_label, believed
 
 AXES = ("nonce", "multiline", "layout", "multitarget", "coref", "negation", "content",
-        "questions", "cycles", "huge", "hardnames", "vocabulary", "combo")
+        "questions", "cycles", "huge", "hardnames", "vocabulary", "combo",
+        # crazy tier (Sergiu: "take the difficulty up a good notch")
+        "alien", "reported", "narrative", "noise", "decoys", "mega")
 
 NONCE_PHRASES = ["blorfish", "a zibbler", "quantly", "snorvish", "a glimmerkin", "trevulous", "a wumple"]
 NONCE_VERBS = ["glimmers", "vorps", "trindles", "zorks", "plimbs", "skrees"]
@@ -288,16 +291,20 @@ def t_hardnames(sp: SP, rng) -> SP:
         n = n.lower() if lower else n
         taken.add(n)
         new[w] = n
-    import re as _re
-    pat = _re.compile(r"(?<![\w-])(" + "|".join(sorted(map(_re.escape, new), key=len, reverse=True)) + r")(?![\w-])")
-    sp.utts = [(new[w], pat.sub(lambda m: new[m.group(1)], s)) for w, s in sp.utts]
+    _rename(sp, new)
+    sp.flags.append("lowercase" if lower else "mixedcase")
+    return sp
+
+
+def _rename(sp: SP, new: dict[str, str]) -> None:
+    """Rename witnesses everywhere (whole-word, longest names first)."""
+    pat = re.compile(r"(?<![\w-])(" + "|".join(sorted(map(re.escape, new), key=len, reverse=True)) + r")(?![\w-])")
+    sp.utts = [(new.get(w, w), pat.sub(lambda m: new[m.group(1)], s)) for w, s in sp.utts]
     sp.witnesses = [new[w] for w in sp.witnesses]
     sp.attacks = [(new[a], new[t]) for a, t in sp.attacks]
     sp.stmt_speakers = [new[w] for w in sp.stmt_speakers]
     if sp.query_witness:
         sp.query_witness = new[sp.query_witness]
-    sp.flags.append("lowercase" if lower else "mixedcase")
-    return sp
 
 
 def t_vocabulary(sp: SP, rng) -> SP:
@@ -328,7 +335,125 @@ def huge_case(rng, names: list[str], facts: list[str], phrases: list[str]) -> Ca
     return Case(witnesses, attacks, fs, center, rng.choice(phrases))
 
 
+# --------------------------------------------------------------------------- crazy tier
+# Sergiu: "take the difficulty up a good notch". Each axis stacks harder shifts.
+
+SYLLABLES = ["zor", "bla", "quix", "vem", "tal", "dro", "nik", "sha", "rup", "lio", "fen", "gar", "mox",
+             "pel", "tur", "kae", "vos", "jin", "ulm", "bry"]
+NOISE_SENTENCES = ["It was raining heavily that evening", "The judge called for silence",
+                   "Several reporters were waiting outside", "Nobody objected to this",
+                   "The hearing was adjourned for ten minutes", "A phone rang somewhere in the room"]
+NARRATIVE = ["Witness {w}, who arrived late, testified that {c}", "Later, witness {w} insisted that {c}",
+             "When asked, {w} replied that {c}", "Witness {w} told the court that {c}"]
+REPORTED = ["According to {w}, {c}", "{w}'s claim: {c}", "It was {w} who said that {c}",
+            '{w} stated: "{C}"', '"{C}," said {w}', "It is claimed by {w} that {c}"]
+DECOYS = ["Witness {n} asks whether {t} is {p}", "Witness {n} says that if {t} is {p}, the case collapses",
+          "Witness {n} used to think that {t} was {p}, but no longer does",
+          "Witness {n} wonders whether {t} is {p}", "Witness {n} would be surprised if {t} were {p}"]
+LEAD = re.compile(r"^(?:Witness|Source|Expert|Agent|Informant) (?P<w>.+?) (?P<verb>[A-Za-z]+) that (?P<c>.+)$")
+
+
+def t_alien(sp: SP, rng) -> SP:
+    """Invented names (pseudo-words), invented attack word, invented verbs."""
+    taken, new = set(), {}
+    for w in sp.witnesses:
+        while True:
+            n = "".join(rng.choice(SYLLABLES) for _ in range(rng.choice([2, 3]))).capitalize()
+            if n not in taken and n not in sp.witnesses:
+                break
+        taken.add(n)
+        new[w] = n
+    _rename(sp, new)
+    return t_nonce(sp, rng)
+
+
+def _rewrite(sp: SP, rng, templates: list[str]) -> SP:
+    utts = []
+    for w, s in sp.utts:
+        m = LEAD.match(s) if w is not None else None
+        if m and m.group("w") == w:
+            c = m.group("c")
+            s = rng.choice(templates).format(w=w, c=c, C=_cap(c))
+        utts.append((w, s))
+    sp.utts = utts
+    return sp
+
+
+def t_reported(sp: SP, rng) -> SP:
+    """Speaker before / after / inside the sentence, quotes, passive."""
+    return _rewrite(sp, rng, REPORTED)
+
+
+def t_narrative(sp: SP, rng) -> SP:
+    """Testimonies inside narrative paragraphs, with sentences that are not testimonies."""
+    sp = _rewrite(sp, rng, NARRATIVE)
+    for _ in range(max(2, len(sp.utts) // 5)):
+        sp.utts.insert(rng.randrange(len(sp.utts) + 1), (None, rng.choice(NOISE_SENTENCES)))
+    sp.layout = "paragraph"
+    return sp
+
+
+def _typo(word: str, rng) -> str:
+    if len(word) < 4:
+        return word
+    i = rng.randrange(1, len(word) - 2)
+    return word[:i] + word[i + 1] + word[i] + word[i + 2:]
+
+
+def t_noise(sp: SP, rng) -> SP:
+    """Typos in verbs and attack phrases (never in names), shouting, extra spaces."""
+    names = {part.strip(".,").lower() for w in sp.witnesses for part in w.split()}   # every part of every name
+    utts = []
+    for w, s in sp.utts:
+        r = rng.random()
+        if r < 0.35:
+            words = s.split(" ")
+            cand = [i for i, x in enumerate(words) if x.isalpha() and x.lower() not in names and len(x) >= 4
+                    and x.lower() not in {"witness", "that"}]
+            if cand:
+                i = rng.choice(cand)
+                words[i] = _typo(words[i], rng)
+            s = " ".join(words)
+        elif r < 0.45:
+            s = s.upper()
+        elif r < 0.55:   # extra spaces, but never inside a (multi-word) name
+            s = s.replace(" that ", "  that  ", 1).replace("Witness ", "Witness   ", 1)
+        utts.append((w, s))
+    sp.utts = utts
+    return sp
+
+
+def t_decoys(sp: SP, rng) -> SP:
+    """Witnesses who mention an accusation without making it: questions, conditionals,
+    retracted beliefs. Not attacks (D17)."""
+    for n in _fresh(rng, sp, rng.randint(3, 6)):
+        t = rng.choice(sp.witnesses)
+        sp.witnesses.append(n)
+        sp.utts.insert(rng.randrange(len(sp.utts) + 1),
+                       (n, rng.choice(DECOYS).format(n=n, t=t, p=sp.phrase)))
+    return sp
+
+
+CRAZY_AXES = ("alien", "reported", "narrative", "noise", "decoys", "mega")
+
+
 # --------------------------------------------------------------------------- sets
+
+def _mega(sp: SP, rng, facts_pool: list[str]) -> SP:
+    """5 shifts at once, applied in a compatible order: graph content, then names,
+    then phrasing, then layout."""
+    content = rng.sample(["multitarget", "negation", "decoys", "coref"], 2)
+    for c in content:
+        sp = {"multitarget": lambda x: t_multitarget(x, rng), "negation": lambda x: t_negation(x, rng),
+              "decoys": lambda x: t_decoys(x, rng), "coref": lambda x: t_coref(x, rng, facts_pool)}[c](sp)
+    naming = rng.choice(["alien", "hardnames"])
+    sp = t_alien(sp, rng) if naming == "alien" else t_nonce(t_hardnames(sp, rng), rng)
+    phrasing = rng.choice(["reported", "noise", "vocabulary"])
+    sp = {"reported": t_reported, "noise": t_noise, "vocabulary": t_vocabulary}[phrasing](sp, rng)
+    sp.layout = rng.choice(["numbered", "bullets", "no_colon", "question_first", "paragraph", "multi", "lines"])
+    sp.flags.extend(f"mega:{x}" for x in content + [naming, phrasing, sp.layout])
+    return sp
+
 
 def make_axis(axis: str, rows: list[dict], seed: int = 17, n: int = 100) -> list[dict]:
     rng = random.Random(f"{seed}-{axis}")
@@ -388,6 +513,18 @@ def make_axis(axis: str, rows: list[dict], seed: int = 17, n: int = 100) -> list
             elif "multiline" in picks:
                 sp.layout = rng.choice(["paragraph", "multi"])
             sp.flags.extend(f"combo:{p}" for p in picks)
+        elif axis == "alien":
+            sp = t_alien(sp, rng)
+        elif axis == "reported":
+            sp = t_reported(sp, rng)
+        elif axis == "narrative":
+            sp = t_narrative(sp, rng)
+        elif axis == "noise":
+            sp = t_noise(sp, rng)
+        elif axis == "decoys":
+            sp = t_decoys(sp, rng)
+        elif axis == "mega":
+            sp = _mega(sp, rng, facts_pool)
         else:
             raise ValueError(axis)
         out.append({"id": f"stress-{axis}-{k:03d}", "axis": axis, **render(sp, rng)})
