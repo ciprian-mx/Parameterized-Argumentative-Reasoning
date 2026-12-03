@@ -7,7 +7,9 @@
    non-attack form; every sentence naming another witness without being a gold attack
    is a known non-attack form (denial, question, conditional, retracted belief); every
    witness speaks; every speaker is named in its sentence (or it starts with a pronoun).
-3. Rendering: both prompts show every sentence, in the recorded display order, and a
+3. Synthetic suite only: the graph written by the units equals the gold graph, and
+   Steging's closed form agrees with the solver.
+4. Rendering: both prompts show every sentence, in the recorded display order, and a
    pronoun sentence ("He also says that ...") always follows a sentence by the same speaker
    (otherwise a reader would give it to someone else).
 """
@@ -15,8 +17,12 @@ import re
 from collections import Counter
 
 NON_ATTACK = re.compile(r"denies that|not true that|false that|rejects the claim|asks whether|\bif\b|"
-                        r"used to think|wonders whether|would be surprised", re.I)
-PRONOUN_START = re.compile(r"^(she|he|they|the same witness) also", re.I)
+                        r"used to think|wonders whether|would be surprised|"
+                        # wordings of the synthetic suite (synth.py: DENIALS, DECOYS)
+                        r"disputes that|\bis wrong\b|a mistake to think|doubts that|\bwhether\b|, were\b|"
+                        r"once believed|not anymore", re.I)
+PRONOUN_START = re.compile(r"^((she|he|they|the same witness) also|(moreover|in addition|furthermore), "
+                           r"(she|he|they|the same person)|this \w+ also)\b", re.I)
 
 
 def grounded_by_characteristic_function(args: list[str], attacks: list[tuple[str, str]]) -> set[str]:
@@ -83,6 +89,19 @@ def audit_row(r: dict) -> list[str]:
                 problems.append(f"UNEXPLAINED {sp} mentions {x}: {u[:80]}")
     if set(w) - {sp for sp, _ in utts}:
         problems.append("SILENT_WITNESS")
+    # synthetic suite: the graph written by the units equals the gold graph, and the
+    # closed form (Steging's parity rule) gives the same answers as the solver
+    if "kinds" in g:
+        from_units = {(sp.lower(), t.lower()) for (sp, _), tt in zip(utts, g["utt_targets"]) if sp for t in tt}
+        if from_units != {(a.lower(), t.lower()) for a, t in att}:
+            problems.append("UNITS_NOT_GRAPH")
+        for (sp, u), k, tt in zip(utts, g["kinds"], g["utt_targets"]):
+            if (k in ("attack", "multi", "content", "self", "coref")) != bool(tt):
+                problems.append(f"KIND_WITHOUT_TARGETS {k}: {u[:50]}")
+    cf = g.get("closed_form")
+    if cf and (cf["binary"] != r["binary"] or {x.lower() for x in cf["multi_label"]}
+               != {x.lower() for x in r["multi_label"]}):
+        problems.append("CLOSED_FORM")
     # 3. rendering: each prompt shows exactly the sentences, in the recorded order, and a
     # pronoun sentence ("She also says that ...") comes right after a sentence by the same speaker
     for key, okey in (("binary_prompt", "order_binary"), ("multi_label_prompt", "order_multi")):

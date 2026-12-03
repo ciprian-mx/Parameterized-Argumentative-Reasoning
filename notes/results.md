@@ -80,6 +80,34 @@ Qwen3.5-4B (4.66B), name alignment on, **no witness list** (witnesses = speakers
 - **Caveat:** the OOD sets come from our own generator, so 100% means the system handles the shifts *we* imagined. The official sets 2 and 3 may shift in ways we did not model (the organizers' "unexpected distribution shift"); the next OOD axes should be harder and combined.
 - Speed: about 0.1 s per testimony with `max_num_seqs=128` on an L4 (dev: 990 s for all three modes) → roughly 2.5–3 h for 3,000 test puzzles in `llm` mode; `hybrid` sends only flagged puzzles to the LLM.
 
+## Stress suite vs synthetic suite: parser only (no GPU, Dec 3)
+
+Parser + solver on both suites, Task 1 macro-F1 / Task 2 strict. Task 2: the two suites, built in different ways, give the parser the same score on 18 of 19 axes (near 0 everywhere, 1.00 on `questions` in both); `cycles` differs because the variations differ (stress: self-attacks the parser reads; synthetic: a witness also attacks back, which it cannot read). Task 1 differs by up to 0.2 on `layout`, `coref`, `questions`, `cycles`, `noise`: there the parser's answer rests on its fallback and on query matching, which depend on the wording. LLM and hybrid: notebook 04, `runs/full_eval/<model>/comparison.md`.
+
+| axis | stress T1 / T2 | synth T1 / T2 |
+|---|---|---|
+| nonce | 0.36 / 0.00 | 0.36 / 0.00 |
+| multiline | 0.36 / 0.00 | 0.36 / 0.00 |
+| layout | 0.47 / 0.00 | 0.56 / 0.00 |
+| multitarget | 0.71 / 0.10 | 0.65 / 0.08 |
+| coref | 0.49 / 0.03 | 0.61 / 0.07 |
+| negation | 1.00 / 0.04 | 1.00 / 0.02 |
+| content | 0.30 / 0.00 | 0.30 / 0.00 |
+| questions | 0.47 / 1.00 | 0.36 / 1.00 |
+| cycles | 0.89 / 0.33 | 0.67 / 0.06 |
+| huge | 0.46 / 0.00 | 0.44 / 0.00 |
+| hardnames | 0.36 / 0.00 | 0.36 / 0.00 |
+| vocabulary | 0.36 / 0.00 | 0.36 / 0.00 |
+| combo | 0.47 / 0.00 | 0.40 / 0.00 |
+| alien | 0.36 / 0.00 | 0.36 / 0.00 |
+| reported | 0.36 / 0.00 | 0.42 / 0.00 |
+| narrative | 0.36 / 0.00 | 0.36 / 0.00 |
+| noise | 0.47 / 0.01 | 0.64 / 0.05 |
+| decoys | 1.00 / 0.00 | 1.00 / 0.00 |
+| mega | 0.39 / 0.00 | 0.37 / 0.00 |
+
+Base graphs of the synthetic suite in the official template: parser 1.000 / 1.000 (calibration).
+
 ## Planned
 
 | System | Set | Status |
