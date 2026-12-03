@@ -432,10 +432,12 @@ def v_content(w: World, c: Cfg, rng) -> None:
 
 def v_questions(w: World, c: Cfg, rng) -> None:
     kind = rng.choice(["witness", "duplicate", "wording"])
-    facts = [u for u in w.units if u.kind == "fact" and u.speaker not in w.stmt_speakers]
+    # in the official data every other fact witness states a distractor ("Yara is a spy"):
+    # one of them now states the queried statement instead
+    facts = [u for u in w.units if u.kind in ("fact", "lookalike") and u.speaker not in w.stmt_speakers]
     if kind == "duplicate" and facts:
         u = rng.choice(facts)
-        u.fact = w.stmt
+        u.kind, u.fact, u.other = "fact", w.stmt, ""
         w.stmt_speakers.append(u.speaker)
         c.flags.append("q_duplicate")
     elif kind == "witness":

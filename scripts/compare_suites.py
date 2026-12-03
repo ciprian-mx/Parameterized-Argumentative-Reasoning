@@ -137,7 +137,9 @@ def main():
     run, stress, synth = Path(args.run), Path(args.stress), Path(args.synth)
     out = [f"# Stress suite vs synthetic suite ({run.name})", "",
            f"Pass = Task 1 macro-F1 and Task 2 strict accuracy both >= {args.threshold}. Intervals: 95% "
-           "(bootstrap for macro-F1, Wilson for accuracies).", ""]
+           "(bootstrap for macro-F1, Wilson for accuracies). Graph exact: share of the puzzles that went through "
+           "the LLM whose extracted graph equals the gold graph (in hybrid mode, only the puzzles routed to the LLM).",
+           ""]
     summary: dict = {}
     for mode in args.modes:
         out += [f"## Mode: {mode}", "",

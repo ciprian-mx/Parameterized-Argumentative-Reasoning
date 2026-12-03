@@ -93,7 +93,7 @@ Parser + solver on both suites, Task 1 macro-F1 / Task 2 strict. Task 2: the two
 | coref | 0.49 / 0.03 | 0.61 / 0.07 |
 | negation | 1.00 / 0.04 | 1.00 / 0.02 |
 | content | 0.30 / 0.00 | 0.30 / 0.00 |
-| questions | 0.47 / 1.00 | 0.36 / 1.00 |
+| questions | 0.47 / 1.00 | 0.40 / 1.00 |
 | cycles | 0.89 / 0.33 | 0.67 / 0.06 |
 | huge | 0.46 / 0.00 | 0.44 / 0.00 |
 | hardnames | 0.36 / 0.00 | 0.36 / 0.00 |

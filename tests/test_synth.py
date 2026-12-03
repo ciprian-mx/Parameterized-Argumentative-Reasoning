@@ -69,3 +69,18 @@ def test_query_depth_handles_long_chains_and_cycles():
     chain = [[f"w{i + 1}", f"w{i}"] for i in range(3000)]
     row = {"gold": {"attacks": chain + [["w0", "w3000"]], "stmt_speakers": ["w0"], "query_witness": None}}
     assert query_depth(row) == 3000
+
+
+def test_questions_axis_has_all_three_kinds():
+    """Regression (Dec 3 dry run): duplicates were never generated, because the other fact
+    witnesses of official puzzles all state distractors, and only plain facts were eligible."""
+    import json
+    from collections import Counter
+    from argpart import PROJECT_ROOT
+    dev = PROJECT_ROOT / "data" / "splits" / "dev.jsonl"
+    if dev.exists():
+        rows = [json.loads(line) for line in open(dev, encoding="utf-8")]
+    else:
+        rows = [dict(ROW, id=f"train-{i:04d}") for i in range(30)]
+    kinds = Counter(f for r in make_suite(rows, n=30, axes=("questions",))["questions"] for f in r["gold"]["flags"])
+    assert kinds["q_duplicate"] and kinds["q_witness"] and kinds["q_wording"], kinds
