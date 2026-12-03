@@ -55,15 +55,21 @@ def main():
     ap.add_argument("--no-few-shot", action="store_true")
     ap.add_argument("--max-num-seqs", type=int, default=128, help="lower it if vLLM runs out of cache blocks")
     ap.add_argument("--no-align", action="store_true", help="disable name alignment (D13)")
+    ap.add_argument("--cache", default="", help="JSONL cache of model answers (on Colab: a Google Drive path), "
+                                                  "so an interrupted run resumes")
     args = ap.parse_args()
 
     engine, meta = None, {"mode": args.mode, "few_shot": not args.no_few_shot, "align": not args.no_align}
     if args.mode != "parser":
-        from argpart.engine import VLLMEngine, param_count
+        from argpart.engine import CachedEngine, VLLMEngine, param_count
         t0 = time.time()
-        engine = VLLMEngine(args.model, max_num_seqs=args.max_num_seqs)
+        vllm_engine = VLLMEngine(args.model, max_num_seqs=args.max_num_seqs)
+        engine = vllm_engine
+        if args.cache:
+            engine = CachedEngine(vllm_engine, args.cache, f"{args.model}|vllm={vllm_engine.vllm_version}")
         meta |= {"model": args.model, "total_params": param_count(args.model),
-                 "load_args": {k: str(v) for k, v in engine.load_args.items()},
+                 "vllm": vllm_engine.vllm_version, "cache": args.cache or None,
+                 "load_args": {k: str(v) for k, v in vllm_engine.load_args.items()},
                  "load_seconds": round(time.time() - t0, 1)}
 
     summary = []

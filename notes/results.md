@@ -61,6 +61,25 @@ Extraction with the witness list given (gold), per testimony; runs in `runs/llm/
 - `target_not_witness`: 426 on dev, i.e. the attack-like distractors (429 found in the data) are copied and then discarded by the code, as designed (D9).
 - Speed on an L4: 38–48 ms per testimony (76 ms on `large`, where the witness list in the prompt is long).
 
+## Full system, end-to-end (Nov 30, notebook 03)
+
+Qwen3.5-4B (4.66B), name alignment on, **no witness list** (witnesses = speakers), Task 1 query matched without the parser. One LLM pass, three modes. Runs: `runs/system_eval/runs/system/Qwen3.5-4B/<set>/<mode>/`.
+
+| Set | parser T1 / T2 | LLM T1 / T2 | hybrid T1 / T2 |
+|---|---|---|---|
+| dev (298) | 1.000 / 1.000 | **1.000 / 1.000** | **1.000 / 1.000** |
+| steging | 0.381 / 0.000 | **1.000 / 1.000** | **1.000 / 1.000** |
+| verbs | 0.381 / 0.000 | **1.000 / 1.000** | **1.000 / 1.000** |
+| synonyms | 0.518 / 0.005 | **1.000 / 1.000** | **1.000 / 1.000** |
+| names (v2) | 0.536 / 0.000 | **1.000 / 1.000** | **1.000 / 1.000** |
+| mentions | 1.000 / 1.000 | **1.000 / 1.000** | **1.000 / 1.000** |
+| large | 1.000 / 1.000 | **1.000 / 1.000** | **1.000 / 1.000** |
+
+- 1,498 puzzles, 0 errors for the LLM and hybrid modes; `sample_test`: 20 predictions in the official format.
+- Name alignment fired on 9 puzzles (dev 2, names 2, large 5); `target_not_witness` on every puzzle with an attack-like distractor.
+- **Caveat:** the OOD sets come from our own generator, so 100% means the system handles the shifts *we* imagined. The official sets 2 and 3 may shift in ways we did not model (the organizers' "unexpected distribution shift"); the next OOD axes should be harder and combined.
+- Speed: about 0.1 s per testimony with `max_num_seqs=128` on an L4 (dev: 990 s for all three modes) → roughly 2.5–3 h for 3,000 test puzzles in `llm` mode; `hybrid` sends only flagged puzzles to the LLM.
+
 ## Planned
 
 | System | Set | Status |

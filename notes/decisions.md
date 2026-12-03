@@ -86,3 +86,17 @@ Each decision comes with its rationale; the text is meant for the *System descri
 
 - In v1 a word-name given to a witness ("Hunter") could coincide with the non-witness of an attack-like distractor in the same puzzle ("Hunter is a fraudster"), which then became a real attack with gold "no attack" (2 testimonies; the model was right). v2 skips word-names that occur in the puzzle's facts; 114 of 200 puzzles change (same seed, different draws). Results on `names` before Nov 30 15:40 are on v1.
 
+## D15 · Stress-suite gold conventions (where the task statement is silent)
+
+- A claim that someone lied, or that their testimony is false ("Y lied", "Y's testimony is false", "everything Y said is untrue") is an attack on Y: it is testimony that Y is lying.
+- A statement made by several witnesses is believable if **any** of them is believed (Task 1). The parser's earlier convention ("all must be believed", D4) never fires on the official data; the system follows the new one only after the stress run shows the case matters.
+- Self-attacks and cycles follow grounded semantics: their members are UNDEC = not believed (D2). The extractor currently drops self-attacks (`self_attack` flag) — a known mismatch the `cycles` axis measures.
+
+## D16 · Safety net before the test (Roadmap A4b, stage 0)
+
+- `CachedEngine`: every model answer appended to a JSONL cache (key = model + vLLM version + chat + schema), flushed per chunk of 2,000; on Colab the cache lives on Google Drive, so a disconnect loses nothing.
+- Per-puzzle isolation: an exception in segmentation, post-processing or solving gives the parser's answer (or "no" + empty list) with a `crash_fallback` flag; the set never stops.
+- Task 1 LLM fallback shows only the 40 most similar testimonies (bounded prompt on huge puzzles) and its schema is an explicit enum of line numbers.
+- `scripts/validate_submission.py`: file name, UTF-8, JSON per line, duplicate / unknown / missing ids, yes/no, names present in the puzzle. Notebook 03's sample_test predictions: 0 errors, 0 warnings.
+- The vLLM version is recorded in every `scores.json`; the version used for the stress run is pinned for test day.
+

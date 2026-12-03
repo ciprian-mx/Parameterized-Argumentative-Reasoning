@@ -46,4 +46,13 @@
 - Next: `notebooks/03_system_eval.ipynb` on Colab (L4) → first real end-to-end table (parser / LLM / hybrid × dev + 6 OOD sets).
 - Notebook 02 (Qwen3.5-4B, witness list given): 99.91% of 67,764 testimonies right on dev + 6 OOD sets; errors are miscopied rare names. Name alignment (D13) fixes them offline: perfect graphs 1.000 on 6 of 7 sets, 0.995 on `large`. LoRA dropped. Generator bug on the `names` axis fixed (D14).
 - Next: `notebooks/03_system_eval.ipynb` (full system, no witness list, alignment on).
+- Notebook 03 (full system, no witness list): **1.000 / 1.000 on T1 and T2 for LLM and hybrid on dev and all 6 OOD sets** (1,498 puzzles). Parser alone: 0.000 T2 on 4 axes. Caveat: our own OOD axes; next, harder and combined shifts.
+
+## 2026-12-03 (Thursday)
+
+- Read Sergiu's ideas (`notes/Ideas.md`): how small can the extractor be (size ladder, activation-based pruning), comparing activations across models (Plato's Key, Hazy Research, 2026-11-25), "crazy tests", the LLM alone on the whole prompt; OLMicro (Ai2, 275M–2.7B base models, all checkpoints released).
+- Robustness plan until the test release (Roadmap, section A4b): Stage 0 safety net (pinned vLLM, on-disk cache / resumable runs, never-crash, format validator, Task 1 fallback tested on the real model) → Stage 1 stress suite S1–S13 (invented words, several testimonies per line, other layouts, several targets, pronouns, hard negations, attacks on content, hard questions, cycles, huge graphs, hard names, other vocabulary, combo) → Stage 2 fixes only where an axis fails (R1–R7) → Stage 3 direct-LLM baseline → Stage 4 freeze + test-day notebook. Research ideas after Dec 12 (Roadmap, section A9).
+- Stage 0 done (D16): disk cache + resumable runs, per-puzzle crash isolation, bounded Task 1 fallback (enum schema), submission validator (sample_test predictions valid), vLLM version recorded.
+- Stage 1: stress suite generator (`src/argpart/stress.py`, `scripts/make_stress.py`): 13 axes, 1,220 puzzles (incl. 20 with 533–987 witnesses); gold conventions D15. Parser: fails on every axis but flags every puzzle; with a fake model, no crash on any axis. 64 tests.
+- Next: `notebooks/04_stress_eval.ipynb` on Colab (L4, cache on Drive).
 

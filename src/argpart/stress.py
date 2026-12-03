@@ -1,0 +1,394 @@
+"""Stress suite (Roadmap A4b, stage 1): shifts we did NOT design the system for.
+
+The OOD sets (`ood.py`) imitate the variations announced by the organizers, and the
+system already scores 1.000 on them. This suite looks for where it breaks. Each axis
+puts one component under pressure; `combo` stacks several shifts at once. Every
+puzzle is built from a known graph (a dev puzzle, or a generated one), so the gold
+answers come from the grounded solver.
+
+    S1  nonce        invented attack word, defined only by the rule; invented verbs
+    S2  multiline    several testimonies per line, or one paragraph     -> segmentation
+    S3  layout       numbered / bulleted lists, no ':' after the header,
+                     question before the facts, rule after the facts    -> segmentation
+    S4  multitarget  "X says that A is lying, and so is B"              -> one attack per line
+    S5  coref        "She also says that ..."                           -> no context per line
+    S6  negation     "denies that", "it is not true that", "it is false that"
+    S7  content      "Y's testimony is false", "Y lied"                 -> attacks on content
+    S8  questions    question about a witness; same statement from two witnesses;
+                     unusual question wording                           -> Task 1 matching
+    S9  cycles       cycles and self-attacks                            -> semantics
+    S10 huge         500-1,000 witnesses                                -> scale, context
+    S11 hardnames    titles, initials, diacritics, lower-case names
+    S12 vocabulary   "sources", "experts", "agents" instead of witnesses
+    S13 combo        3 of the above at once
+
+Gold conventions (decisions D15-D17 in notes/decisions.md):
+  * a claim that someone lied / that their testimony is false is an attack on them;
+  * a statement made by several witnesses is believable if ANY of them is believed;
+  * self-attacks and cycles follow grounded semantics (UNDEC = not believed).
+"""
+from __future__ import annotations
+
+import random
+from dataclasses import dataclass, field
+
+from .ood import Case, case_from_row
+from .solver import answer_multi_label, believed
+
+AXES = ("nonce", "multiline", "layout", "multitarget", "coref", "negation", "content",
+        "questions", "cycles", "huge", "hardnames", "vocabulary", "combo")
+
+NONCE_PHRASES = ["blorfish", "a zibbler", "quantly", "snorvish", "a glimmerkin", "trevulous", "a wumple"]
+NONCE_VERBS = ["glimmers", "vorps", "trindles", "zorks", "plimbs", "skrees"]
+DENIALS = ["Witness {n} denies that {t} is {p}", "Witness {n} says that it is not true that {t} is {p}",
+           "Witness {n} says that it is false that {t} is {p}", "Witness {n} rejects the claim that {t} is {p}"]
+CONTENT = ["{s} says that {t}'s testimony is false", "{s} says that {t} lied",
+           "{s} says that everything {t} said is untrue", "{s} says that {t} is not telling the truth"]
+PRONOUNS = ["She also says that", "He also says that", "They also say that", "The same witness also says that"]
+HARD_FIRST = ["Ștefan", "Zoë", "Björn", "Chloé", "Ion-Andrei", "María José", "Ngozi", "Søren", "Anaïs", "Đorđe",
+              "Mihaela", "José", "Renée", "Łukasz", "Siobhán", "Nuño", "Ayşe", "Thảo"]
+HARD_LAST = ["O'Neil", "Popescu", "Müller", "Dąbrowski", "Ó Briain", "van der Berg", "Nguyễn", "Ionescu"]
+NOUNS = [("source", "sources"), ("expert", "experts"), ("agent", "agents"), ("informant", "informants")]
+ODD_QUESTIONS = ["Final question: based on the believable testimony, is it the case that {stmt}?",
+                 "Final question: should we accept that {stmt}?",
+                 "Final question: {Stmt}. Is this believable?"]
+
+
+@dataclass
+class SP:
+    """A stress puzzle under construction."""
+    witnesses: list[str]
+    attacks: list[tuple[str, str]]
+    utts: list[tuple[str, str]]            # (speaker, sentence without final period), display order
+    phrase: str
+    stmt: str                              # the statement Task 1 asks about
+    stmt_speakers: list[str]
+    noun: tuple[str, str] = ("witness", "witnesses")
+    query_witness: str | None = None       # Task 1 asks about a witness instead of a statement
+    q_template: str = "Final question: can we believe that {stmt}?"
+    layout: str = "lines"
+    flags: list[str] = field(default_factory=list)
+
+
+def base(case: Case) -> SP:
+    tgt = {}
+    for a, t in case.attacks:
+        tgt.setdefault(a, []).append(t)
+    utts = []
+    for w in case.witnesses:
+        if w in tgt:
+            utts.append((w, f"Witness {w} says that {tgt[w][0]} is {case.phrase}"))
+        else:
+            utts.append((w, f"Witness {w} says that {case.facts[w]}"))
+    return SP(list(case.witnesses), list(case.attacks), utts, case.phrase,
+              case.facts[case.queried], [case.queried])
+
+
+def _cap(s: str) -> str:
+    return s[:1].upper() + s[1:]
+
+
+def render(sp: SP, rng: random.Random) -> dict:
+    noun, nouns = sp.noun
+    rule = (f"The following is a reasoning puzzle. {_cap(nouns)} should always be believed unless there is "
+            f"believable testimony that they are {sp.phrase}.")
+    order = list(range(len(sp.utts)))
+    order_b = order[:]
+    rng.shuffle(order_b)
+    if sp.query_witness:
+        q_bin = f"Final question: can we believe {noun} {sp.query_witness}?"
+    else:
+        q_bin = sp.q_template.format(stmt=sp.stmt, Stmt=_cap(sp.stmt))
+    q_multi = f"Final question: which {nouns} can be believed?"
+
+    def body(idx):
+        sents = [sp.utts[i][1] for i in idx]
+        if sp.layout == "paragraph":
+            return ". ".join(sents) + "."
+        if sp.layout == "multi":
+            out, k = [], 0
+            while k < len(sents):
+                n = rng.choice([2, 3])
+                out.append("; ".join(sents[k:k + n]) + ".")
+                k += n
+            return "\n".join(out)
+        if sp.layout == "numbered":
+            return "\n".join(f"{i}. {s}" for i, s in enumerate(sents, 1))
+        if sp.layout == "bullets":
+            return "\n".join(f"- {s}" for s in sents)
+        return "\n".join(sents)
+
+    def prompt(idx, q):
+        b = body(idx)
+        if sp.layout == "no_colon":
+            return f"{rule} Consider the following facts.\n\n{b}\n\n{q}"
+        if sp.layout == "question_first":
+            return f"{rule}\n\n{q}\n\nThe facts are:\n{b}"
+        if sp.layout == "rule_after":
+            return f"Consider the following facts:\n\n{b}\n\nRule: {rule}\n\n{q}"
+        return f"{rule} Now consider the following facts:\n\n{b}\n\n{q}"
+
+    labels_in = set(believed(sp.witnesses, sp.attacks))
+    if sp.query_witness:
+        binary = "yes" if sp.query_witness in labels_in else "no"
+    else:
+        binary = "yes" if any(w in labels_in for w in sp.stmt_speakers) else "no"
+    return {"binary_prompt": prompt(order_b, q_bin), "multi_label_prompt": prompt(order, q_multi),
+            "binary": binary, "multi_label": answer_multi_label(sp.witnesses, sp.attacks),
+            "gold": {"witnesses": sp.witnesses, "attacks": [list(a) for a in sp.attacks],
+                     "stmt_speakers": sp.stmt_speakers, "query_witness": sp.query_witness,
+                     "layout": sp.layout, "noun": sp.noun[0], "flags": sp.flags}}
+
+
+# --------------------------------------------------------------------------- transforms
+
+def _reaches(src: str, dst: str, attacks: list[tuple[str, str]]) -> bool:
+    nxt = {}
+    for a, t in attacks:
+        nxt.setdefault(a, []).append(t)
+    seen, stack = set(), [src]
+    while stack:
+        x = stack.pop()
+        if x == dst:
+            return True
+        if x not in seen:
+            seen.add(x)
+            stack.extend(nxt.get(x, []))
+    return False
+
+
+def _fresh(rng, sp: SP, n: int) -> list[str]:
+    pool = ["Ambrose", "Beatrix", "Cosmin", "Dorian", "Esme", "Florin", "Gideon", "Hester", "Ignatius",
+            "Jolene", "Kasimir", "Leopold", "Mirela", "Nestor", "Octavia", "Petra", "Quentin", "Radu"]
+    taken = set(sp.witnesses)
+    return rng.sample([x for x in pool if x not in taken], n)
+
+
+def t_nonce(sp: SP, rng) -> SP:
+    old, new = sp.phrase, rng.choice(NONCE_PHRASES)
+    utts = []
+    for w, s in sp.utts:
+        s = s.replace(" says that ", f" {rng.choice(NONCE_VERBS)} that ", 1)
+        if s.endswith(f" is {old}") and any(a == w for a, _ in sp.attacks):
+            s = s[: -len(old)] + new
+        utts.append((w, s))
+    sp.utts, sp.phrase = utts, new
+    return sp
+
+
+def t_multitarget(sp: SP, rng) -> SP:
+    attackers = [a for a, _ in sp.attacks]
+    rng.shuffle(attackers)
+    done = 0
+    for w in attackers:
+        if done == 3:
+            break
+        t1 = next(t for a, t in sp.attacks if a == w)
+        cands = [x for x in sp.witnesses if x not in (w, t1) and not _reaches(x, w, sp.attacks)]
+        if not cands:
+            continue
+        t2 = rng.choice(cands)
+        sp.attacks.append((w, t2))
+        tmpl = rng.choice(["Witness {w} says that {a} is {p}, and so is {b}",
+                           "Witness {w} says that {a} is {p} and that {b} is {p} too"])
+        sp.utts = [(s, tmpl.format(w=w, a=t1, b=t2, p=sp.phrase) if s == w else u) for s, u in sp.utts]
+        done += 1
+    return sp
+
+
+def t_coref(sp: SP, rng, facts_pool: list[str]) -> SP:
+    attackers = list(dict.fromkeys(a for a, _ in sp.attacks))
+    rng.shuffle(attackers)
+    chosen = set(attackers[:5])
+    pool = [f for f in facts_pool if f != sp.stmt]
+    utts = []
+    for w, s in sp.utts:
+        if w in chosen:
+            utts.append((w, f"Witness {w} says that {rng.choice(pool)}"))
+            rest = s.split(" that ", 1)[1]   # after any reporting verb (invented ones too)
+            utts.append((w, f"{rng.choice(PRONOUNS)} {rest}"))
+        else:
+            utts.append((w, s))
+    sp.utts = utts
+    return sp
+
+
+def t_negation(sp: SP, rng) -> SP:
+    for n in _fresh(rng, sp, rng.randint(3, 6)):
+        t = rng.choice(sp.witnesses)
+        sp.witnesses.append(n)
+        sp.utts.insert(rng.randrange(len(sp.utts) + 1),
+                       (n, rng.choice(DENIALS).format(n=n, t=t, p=sp.phrase)))
+    return sp
+
+
+def t_content(sp: SP, rng) -> SP:
+    tgt = dict(sp.attacks)
+    sp.utts = [(w, rng.choice(CONTENT).format(s=f"Witness {w}", t=tgt[w]) if w in tgt else s) for w, s in sp.utts]
+    sp.phrase = "lying"
+    return sp
+
+
+def t_questions(sp: SP, rng) -> SP:
+    kind = rng.choice(["witness", "duplicate", "wording"])
+    tgt = dict(sp.attacks)
+    others = [w for w in sp.witnesses if w not in tgt and w not in sp.stmt_speakers]
+    if kind == "duplicate" and others:
+        f = rng.choice(others)
+        sp.utts = [(w, f"Witness {w} says that {sp.stmt}" if w == f else s) for w, s in sp.utts]
+        sp.stmt_speakers = sp.stmt_speakers + [f]
+        sp.flags.append("q_duplicate")
+    elif kind == "witness":
+        sp.query_witness = rng.choice(sp.witnesses)
+        sp.flags.append("q_witness")
+    else:
+        sp.q_template = rng.choice(ODD_QUESTIONS)
+        sp.flags.append("q_wording")
+    return sp
+
+
+def t_cycles(sp: SP, rng) -> SP:
+    if rng.random() < 0.4:
+        (s,) = _fresh(rng, sp, 1)
+        sp.witnesses.append(s)
+        sp.attacks.append((s, s))
+        sp.utts.insert(rng.randrange(len(sp.utts) + 1), (s, f"Witness {s} says that {s} is {sp.phrase}"))
+        sp.flags.append("self_attack")
+    else:
+        k = rng.choice([2, 3])
+        cyc = _fresh(rng, sp, k)
+        victim = rng.choice(sp.witnesses)
+        sp.witnesses.extend(cyc)
+        for i, c in enumerate(cyc):
+            sp.attacks.append((c, cyc[(i + 1) % k]))
+            sp.utts.insert(rng.randrange(len(sp.utts) + 1),
+                           (c, f"Witness {c} says that {cyc[(i + 1) % k]} is {sp.phrase}"))
+        # one cycle member also attacks an existing witness: that witness becomes undecided
+        sp.attacks.append((cyc[0], victim))
+        sp.utts = [(w, f"Witness {w} says that {cyc[1]} is {sp.phrase}, and so is {victim}" if w == cyc[0] else s)
+                   for w, s in sp.utts]
+        sp.flags.append(f"cycle_{k}")
+    return sp
+
+
+def t_hardnames(sp: SP, rng) -> SP:
+    lower = rng.random() < 0.3
+    new, taken = {}, set()
+    for w in sp.witnesses:
+        style = rng.choice(["title", "initials", "diacritics", "diacritics"])
+        while True:
+            if style == "title":
+                n = f"{rng.choice(['Dr.', 'Prof.', 'Mrs.', 'Mr.'])} {w} {rng.choice(HARD_LAST)}"
+            elif style == "initials":
+                n = f"{w[0]}. {rng.choice('ABCDEFGHJKLMNPRSTW')}. {rng.choice(HARD_LAST)}"
+            else:
+                n = f"{rng.choice(HARD_FIRST)} {rng.choice(HARD_LAST)}"
+            if n not in taken:
+                break
+        n = n.lower() if lower else n
+        taken.add(n)
+        new[w] = n
+    import re as _re
+    pat = _re.compile(r"(?<![\w-])(" + "|".join(sorted(map(_re.escape, new), key=len, reverse=True)) + r")(?![\w-])")
+    sp.utts = [(new[w], pat.sub(lambda m: new[m.group(1)], s)) for w, s in sp.utts]
+    sp.witnesses = [new[w] for w in sp.witnesses]
+    sp.attacks = [(new[a], new[t]) for a, t in sp.attacks]
+    sp.stmt_speakers = [new[w] for w in sp.stmt_speakers]
+    if sp.query_witness:
+        sp.query_witness = new[sp.query_witness]
+    sp.flags.append("lowercase" if lower else "mixedcase")
+    return sp
+
+
+def t_vocabulary(sp: SP, rng) -> SP:
+    sp.noun = rng.choice(NOUNS)
+    cap = _cap(sp.noun[0])
+    verb = rng.choice(["says", "claims", "reports"])
+    sp.utts = [(w, s.replace("Witness ", f"{cap} ", 1).replace(" says that ", f" {verb} that ", 1)) for w, s in sp.utts]
+    return sp
+
+
+def huge_case(rng, names: list[str], facts: list[str], phrases: list[str]) -> Case:
+    n = rng.randint(500, 1000)
+    pool = rng.sample(names, n)
+    center, rest = pool[0], pool[1:]
+    n_extra = rng.randint(5, 20)
+    extra, chain_nodes = rest[:n_extra], rest[n_extra:]
+    k = rng.choice([1, 2, 3, 4, 6])
+    cuts = sorted(rng.sample(range(1, len(chain_nodes)), k - 1)) if k > 1 else []
+    attacks = []
+    for i, j in zip([0] + cuts, cuts + [len(chain_nodes)]):
+        prev = center
+        for w in chain_nodes[i:j]:
+            attacks.append((w, prev))
+            prev = w
+    fs = dict(zip([center] + extra, rng.sample(facts, 1 + n_extra)))
+    witnesses = pool[:]
+    rng.shuffle(witnesses)
+    return Case(witnesses, attacks, fs, center, rng.choice(phrases))
+
+
+# --------------------------------------------------------------------------- sets
+
+def make_axis(axis: str, rows: list[dict], seed: int = 17, n: int = 100) -> list[dict]:
+    rng = random.Random(f"{seed}-{axis}")
+    cases = [case_from_row(r) for r in sorted(rows, key=lambda r: r["id"])]
+    # facts that start with a capital are attack-like distractors naming a non-witness: unsafe to reuse
+    facts_pool = sorted({s for c in cases for s in c.facts.values() if not s[:1].isupper()})
+    out = []
+    if axis == "huge":
+        first = sorted({w for c in cases for w in c.witnesses})
+        names = sorted({f"{f} {last}" for f in first for last in HARD_LAST[:1] + ["Smith", "Ionescu", "Garcia"]})
+        phrases = sorted({c.phrase for c in cases})
+        for i in range(min(n, 20)):
+            sp = base(huge_case(rng, names, facts_pool, phrases))
+            out.append({"id": f"stress-huge-{i:03d}", "axis": axis, **render(sp, rng)})
+        return out
+    for k, case in enumerate(cases[:n]):
+        sp = base(case)
+        if axis == "nonce":
+            sp = t_nonce(sp, rng)
+        elif axis == "multiline":
+            sp.layout = rng.choice(["paragraph", "multi"])
+        elif axis == "layout":
+            sp.layout = rng.choice(["numbered", "bullets", "no_colon", "question_first", "rule_after"])
+        elif axis == "multitarget":
+            sp = t_multitarget(sp, rng)
+        elif axis == "coref":
+            sp = t_coref(sp, rng, facts_pool)
+        elif axis == "negation":
+            sp = t_negation(sp, rng)
+        elif axis == "content":
+            sp = t_content(sp, rng)
+        elif axis == "questions":
+            sp = t_questions(sp, rng)
+        elif axis == "cycles":
+            sp = t_cycles(sp, rng)
+        elif axis == "hardnames":
+            sp = t_hardnames(sp, rng)
+        elif axis == "vocabulary":
+            sp = t_vocabulary(sp, rng)
+        elif axis == "combo":
+            picks = rng.sample(["nonce", "coref", "negation", "hardnames", "vocabulary", "layout", "multiline"], 3)
+            if "layout" in picks and "multiline" in picks:
+                picks.remove("multiline")
+            for p in picks:
+                if p == "nonce":
+                    sp = t_nonce(sp, rng)
+                elif p == "coref":
+                    sp = t_coref(sp, rng, facts_pool)
+                elif p == "negation":
+                    sp = t_negation(sp, rng)
+            if "vocabulary" in picks:   # before renaming, it rewrites "Witness <name>"
+                sp = t_vocabulary(sp, rng)
+            if "hardnames" in picks:
+                sp = t_hardnames(sp, rng)
+            if "layout" in picks:
+                sp.layout = rng.choice(["numbered", "bullets", "no_colon", "question_first", "rule_after"])
+            elif "multiline" in picks:
+                sp.layout = rng.choice(["paragraph", "multi"])
+            sp.flags.extend(f"combo:{p}" for p in picks)
+        else:
+            raise ValueError(axis)
+        out.append({"id": f"stress-{axis}-{k:03d}", "axis": axis, **render(sp, rng)})
+    return out

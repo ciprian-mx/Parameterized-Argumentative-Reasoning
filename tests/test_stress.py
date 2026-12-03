@@ -1,0 +1,40 @@
+from argpart.llm_extract import segment
+from argpart.ood import case_from_row
+from argpart.solver import answer_multi_label
+from argpart.stress import AXES, base, make_axis, t_cycles, t_multitarget
+
+HEAD = ("The following is a reasoning puzzle. Witnesses should always be believed\n"
+        "unless there is believable testimony that they are a spy. Now consider the\nfollowing facts:\n\n")
+LINES = ["Witness Sophia says that Grayson is a spy", "Witness Grayson says that the account was hacked",
+         "Witness Aria says that Sophia is a spy", "Witness Aidan says that the car is red",
+         "Witness Mia says that Aria is a spy", "Witness Leo says that the door was open"]
+ROW = {"id": "train-9999",
+       "binary_prompt": HEAD + "\n".join(LINES) + "\n\nFinal question: can we believe that the account was hacked?",
+       "multi_label_prompt": HEAD + "\n".join(LINES) + "\n\nFinal question: which witnesses can be believed?"}
+
+
+def test_every_axis_is_consistent():
+    for axis in [a for a in AXES if a != "huge"]:          # "huge" needs hundreds of names
+        for r in make_axis(axis, [ROW] * 4, n=4):
+            g = r["gold"]
+            assert r["multi_label"] == answer_multi_label(g["witnesses"], [tuple(a) for a in g["attacks"]])
+            text = r["multi_label_prompt"].lower()
+            assert all(w.lower() in text for w in g["witnesses"]), (axis, r["id"])
+
+
+def test_multitarget_never_creates_a_cycle_and_cycles_do():
+    import random
+    sp = t_multitarget(base(case_from_row(ROW)), random.Random(0))
+    assert len(sp.attacks) > 3
+    from argpart.metadata import build_attackers, has_cycle
+    assert not has_cycle(build_attackers(sp.witnesses, sp.attacks))
+    sp = t_cycles(base(case_from_row(ROW)), random.Random(1))
+    assert has_cycle(build_attackers(sp.witnesses, sp.attacks))
+
+
+def test_layouts_are_rendered():
+    rows = make_axis("layout", [ROW] * 30, n=30)
+    layouts = {r["gold"]["layout"] for r in rows}
+    assert {"numbered", "bullets", "no_colon", "question_first", "rule_after"} <= layouts
+    numbered = next(r for r in rows if r["gold"]["layout"] == "numbered")
+    assert segment(numbered["multi_label_prompt"]).testimonies[0].startswith("1. Witness")

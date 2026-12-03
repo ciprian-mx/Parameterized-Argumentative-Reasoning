@@ -32,4 +32,12 @@ def test_llm_fallback_parsing():
     assert parse_llm_line('{"line": 2}', 3) == 2
     assert parse_llm_line('{"line": 7}', 3) is None
     assert parse_llm_line("garbage", 3) is None
-    assert llm_schema(3)["properties"]["line"]["maximum"] == 2
+    assert llm_schema(3)["properties"]["line"]["enum"] == [0, 1, 2]
+
+
+def test_fallback_candidates_are_bounded_and_ranked():
+    from argpart.query import fallback_candidates
+    lines = [f"Witness W{i} says that the box {i} is open" for i in range(1000)]
+    lines[537] = "Witness Ana says that the milk is warm"
+    cand = fallback_candidates("Final question: is it believable that the milk was warm?", lines, k=40)
+    assert len(cand) == 40 and cand[0] == 537

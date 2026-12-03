@@ -6,6 +6,10 @@ of the system never imports vLLM (the laptop cannot run models).
 """
 from __future__ import annotations
 
+import hashlib
+import json
+import os
+from pathlib import Path
 from typing import Protocol
 
 
@@ -51,6 +55,8 @@ class VLLMEngine:
             raise RuntimeError(f"could not load {model}")
         self.model = model
         self.max_tokens = max_tokens
+        import vllm
+        self.vllm_version = vllm.__version__
 
     def generate(self, messages: list[list[dict]], schemas: list[dict]) -> list[str]:
         if not messages:
@@ -59,6 +65,52 @@ class VLLMEngine:
         outs = self.llm.chat(messages, sampling_params=sps, use_tqdm=True,
                              chat_template_kwargs={"enable_thinking": False})
         return [o.outputs[0].text for o in outs]
+
+
+class CachedEngine:
+    """Disk cache in front of any engine: an interrupted run resumes where it stopped.
+
+    Every answer is appended to a JSONL file (key = hash of model id + chat + schema)
+    as soon as its chunk is generated; a later call only sends the missing chats to
+    the wrapped engine. On Colab, put the file on Google Drive, which survives a
+    disconnect (the local disk does not).
+    """
+
+    def __init__(self, engine, path: str | Path, model_id: str, chunk: int = 2000):
+        self.engine, self.path, self.model_id, self.chunk = engine, Path(path), model_id, chunk
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.cache: dict[str, str] = {}
+        if self.path.exists():
+            with open(self.path, encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        rec = json.loads(line)
+                    except json.JSONDecodeError:   # a line cut by a crash: ignore it
+                        continue
+                    self.cache[rec["k"]] = rec["v"]
+        self.hits = self.misses = 0
+
+    def key(self, messages: list[dict], schema: dict) -> str:
+        blob = json.dumps([self.model_id, messages, schema], sort_keys=True, ensure_ascii=False)
+        return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+    def generate(self, messages: list[list[dict]], schemas: list[dict]) -> list[str]:
+        keys = [self.key(m, s) for m, s in zip(messages, schemas)]
+        todo = list(dict.fromkeys(k for k in keys if k not in self.cache))
+        self.hits += len(keys) - len(todo)
+        self.misses += len(todo)
+        first = {k: i for i, k in reversed(list(enumerate(keys)))}
+        for start in range(0, len(todo), self.chunk):
+            part = todo[start:start + self.chunk]
+            texts = self.engine.generate([messages[first[k]] for k in part],
+                                         [schemas[first[k]] for k in part])
+            with open(self.path, "a", encoding="utf-8") as f:
+                for k, t in zip(part, texts):
+                    self.cache[k] = t
+                    f.write(json.dumps({"k": k, "v": t}, ensure_ascii=False) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+        return [self.cache[k] for k in keys]
 
 
 def param_count(model: str) -> int | None:

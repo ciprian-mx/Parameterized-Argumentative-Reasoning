@@ -6,3 +6,4 @@ peft
 trl
 bitsandbytes
 vllm
+# PIN before test day: vllm==<version printed by notebooks/04_stress_eval.ipynb> (a newer vLLM broke a run on Nov 30)

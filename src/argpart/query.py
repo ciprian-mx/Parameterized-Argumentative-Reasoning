@@ -71,15 +71,32 @@ FALLBACK_SYSTEM = (
 )
 
 
+FALLBACK_K = 40   # candidates shown to the LLM: keeps the prompt short on huge puzzles
+
+
+def fallback_candidates(question: str, testimonies: list[str], k: int = FALLBACK_K) -> list[int]:
+    """Indices of the k testimonies most similar to the question, best first."""
+    s = set(tokens(queried_statement(question)))
+    scored = []
+    for i, line in enumerate(testimonies):
+        lt = set(tokens(line))
+        inter = len(s & lt)
+        scored.append((-(inter / max(len(s), 1)), -(inter / max(len(lt), 1)), i))
+    return [i for _, _, i in sorted(scored)[:k]]
+
+
 def llm_messages(question: str, testimonies: list[str]) -> list[dict]:
+    """`testimonies`: the candidate lines, numbered 0..n-1 in the prompt."""
     lines = "\n".join(f"{i}. {t}" for i, t in enumerate(testimonies))
     return [{"role": "system", "content": FALLBACK_SYSTEM},
             {"role": "user", "content": f"Testimonies:\n{lines}\n\nQuestion: {question}"}]
 
 
 def llm_schema(n_lines: int) -> dict:
+    """An explicit enum of line numbers (better supported by grammar backends than
+    minimum/maximum)."""
     return {"type": "object",
-            "properties": {"line": {"type": "integer", "minimum": 0, "maximum": max(n_lines - 1, 0)}},
+            "properties": {"line": {"enum": list(range(max(n_lines, 1)))}},
             "required": ["line"], "additionalProperties": False}
 
 

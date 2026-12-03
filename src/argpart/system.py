@@ -32,7 +32,7 @@ from .llm_extract import (
     snap_to_speakers,
 )
 from .pipeline import predict_row
-from .query import llm_messages, llm_schema, match_query, parse_llm_line
+from .query import fallback_candidates, llm_messages, llm_schema, match_query, parse_llm_line
 from .solver import answer_binary, answer_multi_label
 
 MODES = ("parser", "llm", "hybrid")
@@ -52,64 +52,92 @@ class SystemPrediction:
         return {"id": self.id, "binary": self.binary, "multi_label": self.multi_label}
 
 
+def _fallback_prediction(row: dict, reason: str) -> SystemPrediction:
+    """Answer for a puzzle whose processing raised: the parser's answer if it works,
+    otherwise "no" and an empty list. Never raises."""
+    try:
+        p = predict_row(row)
+        return SystemPrediction(row["id"], p.binary, p.multi_label, "parser",
+                                sorted(set(p.flags) | {"crash_fallback", reason}))
+    except Exception:  # noqa: BLE001 - last resort, must not fail
+        return SystemPrediction(row["id"], FALLBACK_BINARY, [], "none", ["crash_fallback", reason])
+
+
 def _llm_predictions(rows: list[dict], engine: Engine, few_shot: bool = True,
                      align: bool = True) -> list[SystemPrediction]:
+    out: dict[str, SystemPrediction] = {}
     # ---- stage 1: one extraction per distinct testimony line
     plans, reqs = [], []
     for row in rows:
-        seg_m, seg_b = segment(row["multi_label_prompt"]), segment(row["binary_prompt"])
-        known = row.get("witnesses") or None
-        lines = list(dict.fromkeys(seg_m.testimonies + seg_b.testimonies))
-        start = len(reqs)
-        for line in lines:
-            reqs.append((build_messages(seg_m.rule, known, line, few_shot), json_schema(known or [])))
-        plans.append((row, seg_b, known, lines, start))
+        try:
+            seg_m, seg_b = segment(row["multi_label_prompt"]), segment(row["binary_prompt"])
+            known = row.get("witnesses") or None
+            lines = list(dict.fromkeys(seg_m.testimonies + seg_b.testimonies))
+            batch = [(build_messages(seg_m.rule, known, line, few_shot), json_schema(known or []))
+                     for line in lines]
+        except Exception:  # noqa: BLE001 - one bad puzzle must not stop the set
+            out[row["id"]] = _fallback_prediction(row, "segment_error")
+            continue
+        plans.append((row, seg_b, known, lines, len(reqs)))
+        reqs.extend(batch)
     texts = engine.generate([m for m, _ in reqs], [s for _, s in reqs])
 
     # ---- graphs, Task 2, and the query match
     staged, fallback = [], []
     for row, seg_b, known, lines, start in plans:
-        raw = [parse_output(t, known, line if align else None)
-               for t, line in zip(texts[start:start + len(lines)], lines)]
-        if known:
-            witnesses, results = list(known), raw
-        else:
-            witnesses, results = snap_to_speakers(raw, lines)
-        attacks, flags = assemble(results, witnesses)
-        speaker_of = {line: r.speaker for line, r in zip(lines, results)}
-        match = match_query(seg_b.question or "", seg_b.testimonies)
-        queried = speaker_of.get(seg_b.testimonies[match.line]) if match.confident else None
-        if not match.confident:
-            flags = sorted(set(flags) | {"query_uncertain"})
-            fallback.append(len(staged))
-        staged.append(dict(row=row, seg_b=seg_b, witnesses=witnesses, attacks=attacks,
-                           flags=flags, speaker_of=speaker_of, queried=queried))
+        try:
+            raw = [parse_output(t, known, line if align else None)
+                   for t, line in zip(texts[start:start + len(lines)], lines)]
+            if known:
+                witnesses, results = list(known), raw
+            else:
+                witnesses, results = snap_to_speakers(raw, lines)
+            attacks, flags = assemble(results, witnesses)
+            speaker_of = {line: r.speaker for line, r in zip(lines, results)}
+            match = match_query(seg_b.question or "", seg_b.testimonies)
+            queried = speaker_of.get(seg_b.testimonies[match.line]) if match.confident else None
+            st = dict(row=row, seg_b=seg_b, witnesses=witnesses, attacks=attacks,
+                      flags=flags, speaker_of=speaker_of, queried=queried, candidates=[])
+            if not match.confident and seg_b.testimonies:
+                st["flags"] = sorted(set(flags) | {"query_uncertain"})
+                st["candidates"] = fallback_candidates(seg_b.question or "", seg_b.testimonies)
+                fallback.append(len(staged))
+            staged.append(st)
+        except Exception:  # noqa: BLE001
+            out[row["id"]] = _fallback_prediction(row, "postprocess_error")
 
-    # ---- stage 2: LLM fallback for uncertain query matches
+    # ---- stage 2: LLM fallback for uncertain query matches (top candidates only)
     if fallback:
-        msgs = [llm_messages(staged[k]["seg_b"].question or "", staged[k]["seg_b"].testimonies) for k in fallback]
-        schemas = [llm_schema(len(staged[k]["seg_b"].testimonies)) for k in fallback]
+        msgs, schemas = [], []
+        for k in fallback:
+            st = staged[k]
+            cand_lines = [st["seg_b"].testimonies[i] for i in st["candidates"]]
+            msgs.append(llm_messages(st["seg_b"].question or "", cand_lines))
+            schemas.append(llm_schema(len(cand_lines)))
         for k, text in zip(fallback, engine.generate(msgs, schemas)):
             st = staged[k]
-            line = parse_llm_line(text, len(st["seg_b"].testimonies))
-            if line is not None:
-                st["queried"] = st["speaker_of"].get(st["seg_b"].testimonies[line])
+            pos = parse_llm_line(text, len(st["candidates"]))
+            if pos is not None:
+                st["queried"] = st["speaker_of"].get(st["seg_b"].testimonies[st["candidates"][pos]])
 
-    out = []
     for st in staged:
-        flags = list(st["flags"])
-        if st["queried"] is None:
-            flags.append("query_not_found")
-            binary = FALLBACK_BINARY
-        else:
-            binary = answer_binary(st["witnesses"], st["attacks"], st["queried"])
-        out.append(SystemPrediction(
-            id=st["row"]["id"], binary=binary,
-            multi_label=answer_multi_label(st["witnesses"], st["attacks"]),
-            route="llm", flags=sorted(set(flags)),
-            graph={"witnesses": st["witnesses"], "attacks": [list(a) for a in st["attacks"]],
-                   "queried": st["queried"]}))
-    return out
+        row = st["row"]
+        try:
+            flags = list(st["flags"])
+            if st["queried"] is None:
+                flags.append("query_not_found")
+                binary = FALLBACK_BINARY
+            else:
+                binary = answer_binary(st["witnesses"], st["attacks"], st["queried"])
+            out[row["id"]] = SystemPrediction(
+                id=row["id"], binary=binary,
+                multi_label=answer_multi_label(st["witnesses"], st["attacks"]),
+                route="llm", flags=sorted(set(flags)),
+                graph={"witnesses": st["witnesses"], "attacks": [list(a) for a in st["attacks"]],
+                       "queried": st["queried"]})
+        except Exception:  # noqa: BLE001
+            out[row["id"]] = _fallback_prediction(row, "solver_error")
+    return [out[r["id"]] for r in rows]
 
 
 def predict(rows: list[dict], mode: str, engine: Engine | None = None,
@@ -129,7 +157,15 @@ def predict(rows: list[dict], mode: str, engine: Engine | None = None,
         if mode == "llm":
             to_llm.append(row)
             continue
-        p = predict_row(row)
+        try:
+            p = predict_row(row)
+        except Exception:  # noqa: BLE001 - malformed puzzle: let the LLM route try it
+            if mode == "parser":
+                preds[row["id"]] = _fallback_prediction(row, "parser_error")
+                continue
+            parser_flags[row["id"]] = ["parser_error"]
+            to_llm.append(row)
+            continue
         if mode == "parser" or not p.flags:
             preds[row["id"]] = SystemPrediction(row["id"], p.binary, p.multi_label, "parser", p.flags)
         else:

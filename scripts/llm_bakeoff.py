@@ -160,6 +160,7 @@ def main():
     engine = VLLMEngine(args.model, max_model_len=args.max_model_len, max_tokens=args.max_tokens,
                         max_num_seqs=args.max_num_seqs)
     meta = {"model": args.model, "total_params": param_count(args.model),
+            "vllm": engine.vllm_version,
             "load_args": {k: str(v) for k, v in engine.load_args.items()}, "few_shot": few_shot,
             "align": not args.no_align,
             "load_seconds": round(time.time() - t0, 1)}

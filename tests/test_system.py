@@ -106,3 +106,27 @@ def test_misspelled_names_are_aligned_to_the_testimony():
     # Without alignment Bob is lost as a witness (his name was miscopied), and so is his attack.
     assert "Bob" not in q.graph["witnesses"] and "speaker_not_in_line" in q.flags
     assert ["Bob", "Ana"] in p.graph["attacks"] and ["Bob", "Ana"] not in q.graph["attacks"]
+
+
+def test_a_malformed_puzzle_does_not_stop_the_set():
+    bad = {"id": "bad", "binary_prompt": None, "multi_label_prompt": None}
+    preds = predict([row(TRAIN_LINES, "ok"), bad], "llm", Scripted())
+    assert preds[0].binary == "yes"
+    assert preds[1].id == "bad" and "crash_fallback" in preds[1].flags and preds[1].binary == "no"
+
+
+def test_query_fallback_on_a_huge_puzzle_shows_only_candidates():
+    lines = TRAIN_LINES + [f"Witness Extra{i} says that the box {i} is open" for i in range(600)]
+
+    class Recording(Scripted):
+        def generate(self, messages, schemas):
+            self.last = messages
+            return super().generate(messages, schemas)
+
+    eng = Recording(fallback_line=0)
+    r = row(lines, question="is it believable that the milk was warm?")
+    r["binary_prompt"] = r["binary_prompt"]
+    ANSWERS.update({f"Extra{i}": None for i in range(600)})
+    (p,) = predict([r], "llm", eng)
+    assert "query_uncertain" in p.flags and p.binary == "yes"
+    assert eng.last[0][-1]["content"].count("\n") < 60            # 40 candidates, not 604 lines
