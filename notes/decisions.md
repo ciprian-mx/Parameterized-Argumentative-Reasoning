@@ -106,3 +106,9 @@ Each decision comes with its rationale; the text is meant for the *System descri
 - Gold convention for `decoys`: mentioning an accusation without making it is **not** an attack — questions ("asks whether Y is lying"), conditionals ("if Y is lying, the case collapses"), retracted beliefs ("used to think that Y was lying, but no longer does"), wondering, hypothetical surprise.
 - A typo inside the queried statement (`noise`, `mega`) is kept on purpose: it exercises the Task 1 LLM fallback.
 
+## D18 · The stress gold is audited before any GPU run
+
+- The gold answers come from code, not from a model: dev graphs (parser graph = official gold on all 3,000 train puzzles) → each transformation edits the text and the gold graph in the same step → the grounded solver. They can still be wrong through generator bugs or through our conventions (D15, D17).
+- `scripts/audit_stress.py` checks every puzzle: (1) a second solver — least fixed point of the characteristic function, a different algorithm from `solver.py`; (2) text vs graph — every gold attack has a sentence by the attacker naming the target, every sentence naming another witness without being an attack is a known non-attack form, every witness speaks; (3) every sentence occurs in both prompts. `notes/stress_review.md`: the 2 smallest puzzles per axis, sentence by sentence with gold labels, for reading by hand.
+- Bugs it found (fixed): nested names in `hardnames` ("José O'Neil" inside "María José O'Neil"); typos inside meaning-carrying words in `noise`/`mega` ("akss whether"); and a **meaning flip** in `mega`: the reported-speech rewrite dropped the verb, turning "X denies that Y is lying" into "It is claimed by X that Y is lying" while the gold kept "no attack". After the fixes: 0 problems on 1,820 puzzles. Notebook 04 refuses to run if the audit is not clean.
+

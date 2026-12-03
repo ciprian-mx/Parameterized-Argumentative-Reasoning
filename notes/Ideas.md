@@ -13,3 +13,5 @@ https://hazyresearch.stanford.edu/blog/2026-11-25-platos-key
 
 new small models in town
 https://github.com/allenai/olmicro
+
+how did Claude came up with the test?

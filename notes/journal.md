@@ -56,4 +56,4 @@
 - Stage 1: stress suite generator (`src/argpart/stress.py`, `scripts/make_stress.py`): 13 axes, 1,220 puzzles (incl. 20 with 533–987 witnesses); gold conventions D15. Parser: fails on every axis but flags every puzzle; with a fake model, no crash on any axis. 64 tests.
 - Next: `notebooks/04_stress_eval.ipynb` on Colab (L4, cache on Drive).
 - Crazy tier added (D17): 6 more axes, 600 puzzles. Notebook 04 is now one full evaluation: regression (50 dev + 30 per OOD set) → 12 stress axes → 6 crazy axes → huge; about 86,000 model calls (~2.5 h on an L4), cached on Google Drive.
-
+- Gold audit (D18): second solver + text-vs-graph + rendering checks on all 1,820 stress puzzles; found and fixed 3 generator bugs (one flipped the meaning of denials in `mega`); now 0 problems. Hand-review file: `notes/stress_review.md`.

@@ -139,6 +139,8 @@ def render(sp: SP, rng: random.Random) -> dict:
     return {"binary_prompt": prompt(order_b, q_bin), "multi_label_prompt": prompt(order, q_multi),
             "binary": binary, "multi_label": answer_multi_label(sp.witnesses, sp.attacks),
             "gold": {"witnesses": sp.witnesses, "attacks": [list(a) for a in sp.attacks],
+                     # each sentence with its speaker (None = not a testimony), for auditing
+                     "utterances": [[w, u] for w, u in sp.utts],
                      "stmt_speakers": sp.stmt_speakers, "query_witness": sp.query_witness,
                      "layout": sp.layout, "noun": sp.noun[0], "flags": sp.flags}}
 
@@ -286,7 +288,7 @@ def t_hardnames(sp: SP, rng) -> SP:
                 n = f"{w[0]}. {rng.choice('ABCDEFGHJKLMNPRSTW')}. {rng.choice(HARD_LAST)}"
             else:
                 n = f"{rng.choice(HARD_FIRST)} {rng.choice(HARD_LAST)}"
-            if n not in taken:
+            if n not in taken and not any(_nested(n, t) for t in taken):
                 break
         n = n.lower() if lower else n
         taken.add(n)
@@ -294,6 +296,13 @@ def t_hardnames(sp: SP, rng) -> SP:
     _rename(sp, new)
     sp.flags.append("lowercase" if lower else "mixedcase")
     return sp
+
+
+def _nested(a: str, b: str) -> bool:
+    """True if one name occurs inside the other as whole words ("José O'Neil" in "María José O'Neil")."""
+    def inside(x, y):
+        return re.search(rf"(?<![\w-]){re.escape(x.lower())}(?![\w-])", y.lower()) is not None
+    return inside(a, b) or inside(b, a)
 
 
 def _rename(sp: SP, new: dict[str, str]) -> None:
@@ -350,6 +359,7 @@ REPORTED = ["According to {w}, {c}", "{w}'s claim: {c}", "It was {w} who said th
 DECOYS = ["Witness {n} asks whether {t} is {p}", "Witness {n} says that if {t} is {p}, the case collapses",
           "Witness {n} used to think that {t} was {p}, but no longer does",
           "Witness {n} wonders whether {t} is {p}", "Witness {n} would be surprised if {t} were {p}"]
+REPORTING_VERBS = {"says", "claims", "reports", "states", *NONCE_VERBS}
 LEAD = re.compile(r"^(?:Witness|Source|Expert|Agent|Informant) (?P<w>.+?) (?P<verb>[A-Za-z]+) that (?P<c>.+)$")
 
 
@@ -371,7 +381,9 @@ def _rewrite(sp: SP, rng, templates: list[str]) -> SP:
     utts = []
     for w, s in sp.utts:
         m = LEAD.match(s) if w is not None else None
-        if m and m.group("w") == w:
+        # Only neutral reporting verbs are rewritten: "denies that ..." rewritten as
+        # "according to X, ..." would turn a denial into an accusation (bug found by the audit).
+        if m and m.group("w") == w and m.group("verb") in REPORTING_VERBS:
             c = m.group("c")
             s = rng.choice(templates).format(w=w, c=c, C=_cap(c))
         utts.append((w, s))
@@ -393,6 +405,13 @@ def t_narrative(sp: SP, rng) -> SP:
     return sp
 
 
+# Words that carry the meaning of a sentence (negation, question, retraction, reference):
+# a typo there could change the gold label, so noise never touches them.
+KEEP_WORDS = {"witness", "that", "asks", "whether", "denies", "true", "false", "rejects", "claim", "used",
+              "think", "longer", "does", "wonders", "would", "surprised", "never", "lied", "testimony",
+              "untrue", "everything", "also", "same", "they", "says", "said", "says,"}
+
+
 def _typo(word: str, rng) -> str:
     if len(word) < 4:
         return word
@@ -409,7 +428,7 @@ def t_noise(sp: SP, rng) -> SP:
         if r < 0.35:
             words = s.split(" ")
             cand = [i for i, x in enumerate(words) if x.isalpha() and x.lower() not in names and len(x) >= 4
-                    and x.lower() not in {"witness", "that"}]
+                    and x.lower() not in KEEP_WORDS]
             if cand:
                 i = rng.choice(cand)
                 words[i] = _typo(words[i], rng)
