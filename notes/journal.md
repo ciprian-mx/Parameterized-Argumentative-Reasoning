@@ -62,3 +62,9 @@
 - Second generator, graph first (Steging-style, D19): `src/argpart/synth.py`, same 19 axes, new wordings, puzzle k copies the shape of dev puzzle k; plain twin per puzzle. Gold = solver = second solver = closed form; audit 0 problems on 2,582 puzzles; mutation test 1.000; parser 100% on the base graphs (official template confirmed). Parser on both suites (no GPU): same Task 2 score on 18 of 19 axes; Task 1 differs by up to 0.2 on 5 axes (results.md). Tests: 77.
 - Notebook 04 now runs regression → stress → crazy → synthetic → plain twins → huge (both), ~121,000 model calls (~3.5–4 h on an L4), then `compare_suites.py`.
 - Full check before the GPU run: dry run of notebook 04 on a fresh GitHub clone with a fake vLLM — every cell passes, resume gives identical outputs with 0 new calls. Found and fixed one bug (synthetic `questions` never produced the duplicate-statement case). Independent property check of all 4,423 gold answers: all hold. 78 tests.
+
+## 2026-12-04 (Friday)
+
+- Notebook 04 (L4): the runtime disconnected inside the first synthetic set (51,124 of ~121,000 calls, all saved on Drive). Replaying the cache in the container gives the complete regression + stress results (results.md): regression 1.000 everywhere; 9 axes robust (0.97–1.00); 9 fail, with 4 causes: invented verb glued to the speaker (nonce, alien) → new R8; several testimonies per line (multiline, narrative) → R1; several targets (multitarget, cycles) → R2; pronoun speakers (coref) → R3.
+- vLLM 0.34.0 (the run's version) pinned in notebook 04 and `requirements-gpu.txt`: the cache keys include it, so a newer vLLM would ignore the 51,124 saved answers.
+- Next: rerun notebook 04 (resumes from the cache, ~70,000 calls left, ~2 h) for the synthetic suite + comparison; meanwhile Stage 2 fixes R8, R1, R2, R3.

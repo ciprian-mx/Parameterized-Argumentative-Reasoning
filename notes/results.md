@@ -80,6 +80,32 @@ Qwen3.5-4B (4.66B), name alignment on, **no witness list** (witnesses = speakers
 - **Caveat:** the OOD sets come from our own generator, so 100% means the system handles the shifts *we* imagined. The official sets 2 and 3 may shift in ways we did not model (the organizers' "unexpected distribution shift"); the next OOD axes should be harder and combined.
 - Speed: about 0.1 s per testimony with `max_num_seqs=128` on an L4 (dev: 990 s for all three modes) → roughly 2.5–3 h for 3,000 test puzzles in `llm` mode; `hybrid` sends only flagged puzzles to the LLM.
 
+## Notebook 04, first part: regression + stress suite (Qwen3.5-4B, vLLM 0.34.0, Dec 4)
+
+The Colab runtime disconnected inside the first synthetic set, after 51,124 of ~121,000 model calls. The cache on Drive holds every answer; replaying `run_system.py` on that cache with the same code and data (exactly what the notebook computes) gives the complete results below. The synthetic suite, `huge` and the comparison need the rest of the run.
+
+| set | LLM T1 / T2 | parser T1 / T2 | | set | LLM T1 / T2 | parser T1 / T2 |
+|---|---|---|---|---|---|---|
+| regression (dev + 6 OOD) | **1.000 / 1.000** on all 7 | | | hardnames | 0.990 / 0.970 | 0.363 / 0.000 |
+| nonce | 0.711 / **0.030** | 0.363 / 0.000 | | vocabulary | **1.000 / 1.000** | 0.363 / 0.000 |
+| multiline | 0.399 / **0.000** | 0.363 / 0.000 | | combo | 0.619 / **0.220** | 0.473 / 0.000 |
+| layout | 0.990 / **1.000** | 0.466 / 0.000 | | alien | 0.528 / **0.010** | 0.363 / 0.000 |
+| multitarget | 0.710 / **0.110** | 0.714 / 0.100 | | reported | 0.979 / 0.980 | 0.363 / 0.000 |
+| coref | 0.601 / **0.000** | 0.485 / 0.030 | | narrative | 0.320 / **0.000** | 0.363 / 0.000 |
+| negation | 0.990 / 0.990 | 1.000 / 0.040 | | noise | **1.000** / 0.990 | 0.469 / 0.010 |
+| content | 0.980 / 0.980 | 0.301 / 0.000 | | decoys | 0.990 / 0.990 | 1.000 / 0.000 |
+| questions | 0.980 / **1.000** | 0.469 / 1.000 | | mega | 0.546 / **0.030** | 0.390 / 0.000 |
+| cycles | 0.894 / **0.020** | 0.894 / 0.330 | | | | |
+
+Hybrid = LLM on every stress axis (every stress puzzle is flagged, so it goes to the LLM).
+
+Failures, by cause (extracted graph vs gold graph, LLM route):
+- **Invented verb glued to the speaker** (`nonce`, `alien`, part of `combo`/`mega`): "Witness Parker trindles that …" → speaker "Parker trindles", a phantom witness; name alignment keeps it, because the string does occur in the line. New fix **R8**: strip a trailing word that is followed by "that" from a speaker name.
+- **Several testimonies in one line or paragraph** (`multiline`, `narrative`): only the first is extracted; 2,247 / 3,236 witnesses missing → **R1** (segmentation).
+- **Several targets in one testimony** (`multitarget`; `cycles`, where a cycle member also attacks an existing witness): only one target kept → **R2** (`attacks` as a list).
+- **Pronoun speakers** (`coref`, part of `mega`): "He also says …" → speaker "He" → **R3** (previous line as context).
+- Robust already: layout, negation, content, questions, hard names, vocabulary, reported speech, noise, decoys (0.97–1.00).
+
 ## Stress suite vs synthetic suite: parser only (no GPU, Dec 3)
 
 Parser + solver on both suites, Task 1 macro-F1 / Task 2 strict. Task 2: the two suites, built in different ways, give the parser the same score on 18 of 19 axes (near 0 everywhere, 1.00 on `questions` in both); `cycles` differs because the variations differ (stress: self-attacks the parser reads; synthetic: a witness also attacks back, which it cannot read). Task 1 differs by up to 0.2 on `layout`, `coref`, `questions`, `cycles`, `noise`: there the parser's answer rests on its fallback and on query matching, which depend on the wording. LLM and hybrid: notebook 04, `runs/full_eval/<model>/comparison.md`.

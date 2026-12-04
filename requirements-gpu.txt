@@ -5,5 +5,5 @@ accelerate
 peft
 trl
 bitsandbytes
-vllm
-# PIN before test day: vllm==<version printed by notebooks/04_stress_eval.ipynb> (a newer vLLM broke a run on Nov 30)
+vllm==0.34.0
+# pinned Dec 4: the version notebook 04 ran with (a newer vLLM broke a run on Nov 30; the model cache is keyed by it)
