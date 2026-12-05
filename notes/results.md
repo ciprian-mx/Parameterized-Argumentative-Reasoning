@@ -149,6 +149,31 @@ Parser + solver on both suites, Task 1 macro-F1 / Task 2 strict. Task 2: the two
 
 Base graphs of the synthetic suite in the official template: parser 1.000 / 1.000 (calibration).
 
+## Notebook 04, full run (Dec 5, code before the audit fixes)
+
+All 46 sets with the code of Dec 4 (`2c38208`): `runs/Eval_notebook4/`, comparison in its `comparison.md`. Stress and crazy numbers equal Dec 4 (same cached answers). The data was regenerated with the old generators and gives back every score of the run exactly, so the run can be replayed with the fixed code (D20) on the same puzzles and the same model answers.
+
+What the fixes change on this run (exact replay where the answers were in the Dec 4 cache; parser and routing need no model):
+
+| fix | in this run (old code) | with the fixes |
+|---|---|---|
+| repeated speakers (C1) | `synth_plain`, official format: parser T2 0.720 with 175 wrong answers and no flag; hybrid T2 0.745 (LLM 0.955); hybrid on the twins of `multitarget` 11/100, `mega` 61/100, `cycles` 28/100 | parser 783/783 right; hybrid 0.991 / 0.955 (all 662 puzzles the parser keeps are right; the 121 flagged ones still carry the old LLM answers) |
+| Task 1: several speakers, questions about a witness | `questions` T1 0.980 | 1.000 |
+| self-attacks | `cycles` T2 0.020 | 0.170 |
+| question and rule in any layout | `layout` T1 0.990, right by luck on the 24 puzzles whose question was never read | 1,481 new prompts: needs the GPU |
+| phrase transform + gold audit | 48 `mega` puzzles with attacks written without the rule's phrase (gold contradicts the rule; 44 Task 2 answers) | the new audit finds exactly these 48 on the old data |
+| scoring, cache, notebooks | no missing or invalid prediction, no crash | no change here (insurance) |
+
+Synthetic suite with the fixed LLM code: needs the Dec 5 answers (Drive cache), not yet replayed.
+
+On official-format puzzles the only flags left that hand a puzzle to the LLM are `cycle` (100 twins: parser right on 100, LLM on 65) and `query_ambiguous` (21 twins: parser 21, LLM 17).
+
+Weaknesses seen only in the synthetic suite (other wordings of the same conventions):
+
+- `content` 0.420 (stress 0.980): content attacks worded "Y's account is fabricated" or "nothing Y said is true" are missed (77 puzzles).
+- `decoys` 0.870 (stress 0.990): "asks the court whether Y is ...", "once believed that ..., but not anymore" read as attacks (18 puzzles).
+- `hardnames` 0.860 (stress 0.970): names with titles, initials and lower case lose their attacks (17 puzzles).
+
 ## Planned
 
 | System | Set | Status |
