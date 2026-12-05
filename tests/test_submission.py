@@ -28,3 +28,25 @@ def test_errors_and_warnings(tmp_path):
     assert "file name" in text and "duplicate" in text and "unknown" in text and "invalid JSON" in text
     assert "binary must be" in text
     assert any("Zed" in w for w in rep.warnings) and any("missing" in w for w in rep.warnings)
+
+
+def test_edge_cases(tmp_path):
+    assert any("no predictions" in e for e in validate(write(tmp_path, "team_1.jsonl", []), ROWS).errors)
+    assert any("cannot read" in e for e in validate(tmp_path / "team_2.jsonl", ROWS).errors)
+    rep = validate(write(tmp_path, "team_3.jsonl", [{"id": 7, "binary": "no"}, {"id": "", "binary": "no"}]), ROWS)
+    assert sum("non-empty string 'id'" in e for e in rep.errors) == 2
+    rep = validate(write(tmp_path, "team_1.jsonl", [{"id": "t-1", "binary": "no", "multi_label": [" ", "Ana"]},
+                                                    {"id": "t-2", "binary": "no", "multi_label": "Cy"}]), ROWS)
+    assert any("empty name" in e for e in rep.errors) and any("list of strings" in e for e in rep.errors)
+    p = tmp_path / "team_2.jsonl"
+    p.write_bytes(b'{"id": "t-1", "binary": "no", "multi_label": ["Ana\xff"]}\n')
+    assert any("UTF-8" in e for e in validate(p, ROWS).errors)
+
+
+def test_name_check_matches_whole_names_only(tmp_path):
+    rows = [{"id": "t-1", "binary_prompt": "Witness Alice says that the car is red",
+             "multi_label_prompt": "Witness O'Neil says that Alice is lying"}]
+    rep = validate(write(tmp_path, "team_1.jsonl", [{"id": "t-1", "binary": "no",
+                                                     "multi_label": ["Al", "alice", "O'Neil", "Neil"]}]), rows)
+    warning = next(w for w in rep.warnings if "not found" in w)
+    assert "Al" in warning and "Neil" in warning and "alice" not in warning and "O'Neil" not in warning

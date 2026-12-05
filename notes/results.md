@@ -99,12 +99,27 @@ The Colab runtime disconnected inside the first synthetic set, after 51,124 of ~
 
 Hybrid = LLM on every stress axis (every stress puzzle is flagged, so it goes to the LLM).
 
+**Correction (Dec 5).** The `layout` score above overstated robustness. On its 24 `question_first` puzzles the old `segment` never found the question, so Task 1 came from the fallback choosing a line for an empty question (right in 23 of 24 by luck); on its 18 `rule_after` puzzles the rule was read as a testimony and the model extracted the attacks without it. Fixed (D20); these prompts changed, so the real `layout` number comes from the next GPU run.
+
 Failures, by cause (extracted graph vs gold graph, LLM route):
 - **Invented verb glued to the speaker** (`nonce`, `alien`, part of `combo`/`mega`): "Witness Parker trindles that …" → speaker "Parker trindles", a phantom witness; name alignment keeps it, because the string does occur in the line. New fix **R8**: strip a trailing word that is followed by "that" from a speaker name.
 - **Several testimonies in one line or paragraph** (`multiline`, `narrative`): only the first is extracted; 2,247 / 3,236 witnesses missing → **R1** (segmentation).
 - **Several targets in one testimony** (`multitarget`; `cycles`, where a cycle member also attacks an existing witness): only one target kept → **R2** (`attacks` as a list).
 - **Pronoun speakers** (`coref`, part of `mega`): "He also says …" → speaker "He" → **R3** (previous line as context).
 - Robust already: layout, negation, content, questions, hard names, vocabulary, reported speech, noise, decoys (0.97–1.00).
+
+## After the audit fixes: replay of the Dec 4 answers (Dec 5)
+
+Same cached answers of Qwen3.5-4B, new code (D20). Only sets where every prompt was already in the cache are real-model numbers; `layout`, `nonce`, `alien`, `combo` and `mega` have new prompts or regenerated data and wait for the next GPU run.
+
+| set | Dec 4, LLM T1 / T2 | Dec 5, LLM T1 / T2 | why |
+|---|---|---|---|
+| regression (dev + 6 OOD) | 1.000 / 1.000 | 1.000 / 1.000 | 0 new model calls: official prompts unchanged |
+| questions | 0.980 / 1.000 | **1.000** / 1.000 | a statement made by several witnesses: yes if any is believed |
+| cycles | 0.894 / 0.020 | 0.894 / **0.170** | real self-attacks are kept (15 puzzles) |
+| the other 10 stress and crazy axes with no new call | | unchanged | |
+
+Parser + solver after the fixes: train 3,000 / 3,000 and dev 298 / 298 on both tasks, no flag.
 
 ## Stress suite vs synthetic suite: parser only (no GPU, Dec 3)
 

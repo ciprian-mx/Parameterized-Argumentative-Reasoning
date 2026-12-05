@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections import Counter
 from pathlib import Path
 
 from sklearn.metrics import accuracy_score, f1_score
@@ -31,19 +32,22 @@ def _norm_label(x) -> str:
     return x if x in LABELS else "invalid"
 
 
-def _norm_names(xs) -> set[str]:
-    """Names are compared case-insensitively (official rule: capitalization does not matter)."""
-    if not isinstance(xs, (list, tuple)):
-        return set()
-    return {" ".join(str(x).split()).lower() for x in xs}
+def _norm_names(xs) -> set[str] | None:
+    """Names are compared case-insensitively (official rule: capitalization does not matter).
+    Anything but a list of strings (a missing item, "garbage", 123) is invalid: None."""
+    if not isinstance(xs, (list, tuple)) or not all(isinstance(x, str) for x in xs):
+        return None
+    return {" ".join(x.split()).lower() for x in xs}
 
 
 def task1_scores(gold: list[str], pred: list) -> dict:
+    if not gold:
+        return {"macro_f1": 0.0, "accuracy": 0.0}
     g = [_norm_label(x) for x in gold]
     p = [_norm_label(x) for x in pred]
     return {
-        "macro_f1": f1_score(g, p, labels=LABELS, average="macro", zero_division=0),
-        "accuracy": accuracy_score(g, p),
+        "macro_f1": float(f1_score(g, p, labels=LABELS, average="macro", zero_division=0)),
+        "accuracy": float(accuracy_score(g, p)),
     }
 
 
@@ -58,12 +62,15 @@ def item_f1(gold: set[str], pred: set[str]) -> float:
 
 
 def task2_scores(gold: list[list[str]], pred: list) -> dict:
-    gs = [_norm_names(x) for x in gold]
+    """A missing or invalid prediction is wrong, even when the gold list is empty."""
+    gs = [_norm_names(x) or set() for x in gold]
     ps = [_norm_names(x) for x in pred]
     n = len(gs)
+    if n == 0:
+        return {"strict_accuracy": 0.0, "item_f1": 0.0}
     return {
-        "strict_accuracy": sum(g == p for g, p in zip(gs, ps)) / n,
-        "item_f1": sum(item_f1(g, p) for g, p in zip(gs, ps)) / n,
+        "strict_accuracy": sum(p is not None and g == p for g, p in zip(gs, ps)) / n,
+        "item_f1": sum(item_f1(g, p) if p is not None else 0.0 for g, p in zip(gs, ps)) / n,
     }
 
 
@@ -73,19 +80,21 @@ class SubmissionError(ValueError):
 
 def check_ids(gold_rows: list[dict], pred_rows: list[dict]) -> None:
     """Official rule: a file with unknown or duplicate ids is rejected."""
-    ids = [r.get("id") for r in pred_rows]
-    dup = {i for i in ids if ids.count(i) > 1} if len(ids) != len(set(ids)) else set()
-    unknown = set(ids) - {r["id"] for r in gold_rows}
+    ids = [r.get("id") if isinstance(r.get("id"), (str, int)) else repr(r.get("id")) for r in pred_rows]
+    counts = Counter(ids)
+    dup = {i for i, c in counts.items() if c > 1}
+    unknown = set(counts) - {r["id"] for r in gold_rows}
     if dup or unknown:
-        raise SubmissionError(f"duplicate ids: {sorted(dup)[:5]}; unknown ids: {sorted(unknown)[:5]}")
+        raise SubmissionError(f"duplicate ids: {sorted(dup, key=str)[:5]}; "
+                              f"unknown ids: {sorted(unknown, key=str)[:5]}")
 
 
 def evaluate(gold_rows: list[dict], pred_rows: list[dict], strict_ids: bool = True) -> dict:
-    """Aligned by `id`. A missing item counts as wrong; unknown or duplicate ids raise
-    SubmissionError (as in the official evaluation)."""
+    """Aligned by `id`. A missing item or an invalid answer counts as wrong; unknown or
+    duplicate ids raise SubmissionError (as in the official evaluation)."""
     if strict_ids:
         check_ids(gold_rows, pred_rows)
-    preds = {r["id"]: r for r in pred_rows}
+    preds = {r.get("id"): r for r in pred_rows}
     missing = [r["id"] for r in gold_rows if r["id"] not in preds]
     out = {"n": len(gold_rows), "missing": len(missing)}
     if any("binary" in r for r in pred_rows):

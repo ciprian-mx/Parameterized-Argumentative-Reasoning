@@ -41,3 +41,44 @@ def test_fallback_candidates_are_bounded_and_ranked():
     lines[537] = "Witness Ana says that the milk is warm"
     cand = fallback_candidates("Final question: is it believable that the milk was warm?", lines, k=40)
     assert len(cand) == 40 and cand[0] == 537
+
+
+def test_tokens_keep_accents_and_clitics():
+    from argpart.query import tokens
+    assert tokens("Nguyễn says that Ștefan's car is red.") == ["nguyễn", "says", "that", "ștefan's", "car", "is",
+                                                              "red"]
+    assert tokens("he said 'hello'") == ["he", "said", "hello"]
+
+
+def test_llm_fallback_parsing_rejects_booleans_and_reads_past_thinking():
+    assert parse_llm_line('{"line": true}', 3) is None            # True == 1 in Python
+    assert parse_llm_line('<think>{"line": 0}</think>{"line": 2}', 3) == 2
+    assert parse_llm_line('{"line": -1}', 3) is None and parse_llm_line('{"line": "1"}', 3) is None
+
+
+def test_witness_question():
+    from argpart.query import witness_question
+    w = ["Ana", "Ana Pop", "Bob"]
+    assert witness_question("Final question: can we believe witness Ana Pop?", w) == "Ana Pop"
+    assert witness_question("is source Bob credible?", w) == "Bob"
+    assert witness_question("Final question: can we believe that Bob is lying?", w) is None
+    assert witness_question("can we believe the report by Bob?", w) is None
+    assert witness_question("can we believe witness Zed?", w) is None
+    assert witness_question(None, w) is None
+
+
+def test_same_statement_lines():
+    from argpart.query import same_statement_lines
+    lines = ["Witness Bob says that the milk is warm",
+             "Witness Dan says that the milk is warm.",
+             "Witness Eve denies that the milk is warm",
+             "Witness Fay says that the milk is cold",
+             "According to the long and winding report of witness Gus, everyone knows that the milk is warm",
+             "Hal: the milk is warm"]
+    assert same_statement_lines(0, lines) == [0, 1]
+    assert same_statement_lines(2, lines) == [0, 1]          # a denial: the claim is Bob's and Dan's
+    assert same_statement_lines(3, lines) == [3]
+    assert same_statement_lines(5, lines) == [5]             # no "that": the line alone
+    assert same_statement_lines(0, lines[:1] + ["Witness Eve denies that the milk is warm"]) == [0]
+    assert same_statement_lines(1, ["Witness Eve denies that the milk is warm",
+                                    "Witness Ivy doubts that the milk is warm"]) == [1]

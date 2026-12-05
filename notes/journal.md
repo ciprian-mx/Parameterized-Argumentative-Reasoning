@@ -68,3 +68,10 @@
 - Notebook 04 (L4): the runtime disconnected inside the first synthetic set (51,124 of ~121,000 calls, all saved on Drive). Replaying the cache in the container gives the complete regression + stress results (results.md): regression 1.000 everywhere; 9 axes robust (0.97–1.00); 9 fail, with 4 causes: invented verb glued to the speaker (nonce, alien) → new R8; several testimonies per line (multiline, narrative) → R1; several targets (multitarget, cycles) → R2; pronoun speakers (coref) → R3.
 - vLLM 0.34.0 (the run's version) pinned in notebook 04 and `requirements-gpu.txt`: the cache keys include it, so a newer vLLM would ignore the 51,124 saved answers.
 - Next: rerun notebook 04 (resumes from the cache, ~70,000 calls left, ~2 h) for the synthetic suite + comparison; meanwhile Stage 2 fixes R8, R1, R2, R3.
+
+## 2026-12-05 (Saturday)
+
+- External code audit (`audit.md`): checked every claim against code and data, then fixed all that held (D20): parser reads every line of a repeated speaker; `segment` finds the question and rule in any layout; Task 1 handles questions about a witness, several speakers (any believed, D15) and denials; self-attacks kept when real; one bad puzzle or an over-long prompt no longer fails a run; scoring and validator edge cases; `nonce` gold fixed (52 puzzles kept an English attack phrase); 4 more gold-audit checks and 3 more mutations; notebooks pinned, streamed, fail loudly. 116 tests.
+- Correction to Dec 4: `layout` 0.990 was partly luck (24 `question_first` puzzles were answered without reading the question). Replay of the real answers after the fixes: regression still 1.000; `questions` 1.000; `cycles` T2 0.170 (was 0.020).
+- Checks: parser 100% on train (3,000) and dev with no flag; notebook 04 dry run with a fake vLLM passes every cell, and a resume makes 0 new calls.
+- Next: rerun notebook 04 for the synthetic suite + the comparison; Stage 2 fixes R8, R1, R2, R3.

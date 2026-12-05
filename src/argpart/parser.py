@@ -13,6 +13,10 @@ Observed prompt layout (train):
 
 A testimony "<Target> is <ATTACK PHRASE>" whose target is a witness is an attack;
 every other testimony is a fact. The attack phrase is declared once in the rule.
+
+In train every witness testifies exactly once. A witness who testifies more than once
+is parsed line by line (every attack counts) and reported in `duplicate_speakers`; the
+pipeline records it as an informational flag (the parse is still exact, see INFO_FLAGS).
 """
 from __future__ import annotations
 
@@ -38,9 +42,12 @@ class Puzzle:
     kind: str                                   # "binary" | "multi" | "unknown"
     attack_phrase: str | None
     witnesses: list[str] = field(default_factory=list)           # order of appearance
-    statements: dict[str, str] = field(default_factory=dict)      # witness -> statement
+    statements: dict[str, str] = field(default_factory=dict)      # witness -> first statement
+    testimonies: list[tuple[str, str]] = field(default_factory=list)  # every (witness, statement), in order
+    duplicate_speakers: list[str] = field(default_factory=list)   # witnesses who testify more than once
     attacks: list[tuple[str, str]] = field(default_factory=list)  # (attacker, target)
-    facts: dict[str, str] = field(default_factory=dict)           # witness -> non-attack statement
+    facts: dict[str, str] = field(default_factory=dict)           # witness -> first non-attack statement
+    fact_lines: list[tuple[str, str]] = field(default_factory=list)  # every non-attack testimony
     other_is: list[tuple[str, str, str]] = field(default_factory=list)  # (w, target, rest): "<Witness> is ..." with another phrase
     question: str | None = None
     queried: list[str] = field(default_factory=list)              # witnesses whose statement matches the question
@@ -49,10 +56,11 @@ class Puzzle:
 
 def _facts_block(prompt: str) -> str:
     start = prompt.find("following facts:")
-    end = prompt.find("Final question")
     if start == -1:
         return prompt
-    return prompt[start + len("following facts:"): end if end != -1 else None]
+    start += len("following facts:")
+    end = prompt.find("Final question", start)   # only a question *after* the facts ends them
+    return prompt[start: end if end != -1 else None]
 
 
 def parse_prompt(prompt: str) -> Puzzle:
@@ -77,25 +85,31 @@ def parse_prompt(prompt: str) -> Puzzle:
             pz.unparsed_lines.append(line.strip())
             continue
         w, s = m.group("witness"), normalize_ws(m.group("statement"))
-        if w not in pz.statements:
+        if w in pz.statements:
+            if w not in pz.duplicate_speakers:
+                pz.duplicate_speakers.append(w)
+        else:
             pz.witnesses.append(w)
-        pz.statements[w] = s
+            pz.statements[w] = s
+        pz.testimonies.append((w, s))
 
     names = set(pz.witnesses)
-    for w in pz.witnesses:
-        s = pz.statements[w]
+    for w, s in pz.testimonies:
         m = IS_RE.match(s)
         if m and m.group("target") in names:
             if phrase is not None and m.group("rest") == phrase:
-                pz.attacks.append((w, m.group("target")))
+                if (w, m.group("target")) not in pz.attacks:
+                    pz.attacks.append((w, m.group("target")))
                 continue
             pz.other_is.append((w, m.group("target"), m.group("rest")))
-        pz.facts[w] = s
+        pz.facts.setdefault(w, s)
+        pz.fact_lines.append((w, s))
 
     if kind == "binary":
         q = normalize_ws(BINARY_Q_RE.search(flat).group("statement"))
         pz.question = q
-        pz.queried = [w for w in pz.witnesses if pz.statements[w] == q]
-        if not pz.queried:
-            pz.queried = [w for w in pz.witnesses if pz.statements[w].lower() == q.lower()]
+        for same in (lambda a, b: a == b, lambda a, b: a.lower() == b.lower()):
+            pz.queried = list(dict.fromkeys(w for w, st in pz.testimonies if same(st, q)))
+            if pz.queried:
+                break
     return pz

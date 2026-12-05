@@ -66,15 +66,21 @@ def component_of(node, witnesses: list, attacks: list) -> set:
 
 def shape(node, witnesses: list, attacks: list) -> str:
     """Shape of the weakly connected component containing `node`.
-    single: no attacks; chain: every in-degree <= 1; star: only `node` has in-degree > 1;
-    tree: in-degree > 1 elsewhere as well; cyclic: contains a cycle."""
+    single: no attacks; chain: every in- and out-degree <= 1; star: only `node` has
+    in-degree > 1; tree: in-degree > 1 elsewhere as well; multi_target: someone attacks
+    several witnesses; cyclic: contains a cycle."""
     comp = component_of(node, witnesses, attacks)
-    sub = [(a, b) for a, b in attacks if a in comp and b in comp]
+    sub = list(dict.fromkeys((a, b) for a, b in attacks if a in comp and b in comp))
     if not sub:
         return "single"
     attackers = build_attackers(comp, sub)
     if has_cycle(attackers):
         return "cyclic"
+    out_deg = defaultdict(int)
+    for a, _ in sub:
+        out_deg[a] += 1
+    if any(d > 1 for d in out_deg.values()):
+        return "multi_target"
     multi = [n for n, atts in attackers.items() if len(atts) > 1]
     if not multi:
         return "chain"
@@ -83,7 +89,13 @@ def shape(node, witnesses: list, attacks: list) -> str:
     return "tree"
 
 
+QUERY_KEYS = ("query_in_degree", "query_depth", "query_component_size", "n_outside_query_component", "shape")
+
+
 def graph_metadata(witnesses: list, attacks: list, queried: str | None = None) -> dict:
+    """Size, degrees, cycles, depth; the query_* keys and `shape` are always present
+    (None when the queried witness is unknown, e.g. on a layout the parser cannot read)."""
+    attacks = list(dict.fromkeys((a, b) for a, b in attacks))
     attackers = build_attackers(witnesses, attacks)
     out_deg = defaultdict(int)
     for a, _ in attacks:
@@ -99,13 +111,14 @@ def graph_metadata(witnesses: list, attacks: list, queried: str | None = None) -
         "has_cycle": cyc,
         "max_depth": None if cyc else max((depth_into(w, attackers) for w in attackers), default=0),
     }
+    meta.update(dict.fromkeys(QUERY_KEYS))
     if queried is not None and queried in attackers:
         comp = component_of(queried, witnesses, attacks)
         meta.update({
             "query_in_degree": len(attackers[queried]),
             "query_depth": None if cyc else depth_into(queried, attackers),
             "query_component_size": len(comp),
-            "n_outside_query_component": len(witnesses) - len(comp),
+            "n_outside_query_component": len(set(witnesses) - comp),
             "shape": shape(queried, witnesses, attacks),
         })
     return meta

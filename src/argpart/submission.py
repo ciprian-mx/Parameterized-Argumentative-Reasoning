@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -32,6 +33,9 @@ def validate(pred_path: str | Path, test_rows: list[dict], require_both: bool = 
         rep.errors.append(f"file name {path.name!r} is not <team>_<1|2|3>.jsonl")
     try:
         raw = path.read_bytes().decode("utf-8")
+    except OSError as e:
+        rep.errors.append(f"cannot read the file: {e}")
+        return rep
     except UnicodeDecodeError:
         rep.errors.append("file is not valid UTF-8")
         return rep
@@ -44,17 +48,19 @@ def validate(pred_path: str | Path, test_rows: list[dict], require_both: bool = 
         except json.JSONDecodeError as e:
             rep.errors.append(f"line {n}: invalid JSON ({e.msg})")
             continue
-        if not isinstance(obj, dict) or "id" not in obj:
-            rep.errors.append(f"line {n}: not an object with an 'id'")
+        if not isinstance(obj, dict) or not isinstance(obj.get("id"), str) or not obj["id"]:
+            rep.errors.append(f"line {n}: not an object with a non-empty string 'id'")
             continue
         preds.append(obj)
+    if not preds:
+        rep.errors.append("the file contains no predictions")
 
     prompts = {r["id"]: (r.get("binary_prompt") or "") + "\n" + (r.get("multi_label_prompt") or "")
                for r in test_rows}
-    ids = [p["id"] for p in preds]
-    dup = sorted({i for i in ids if ids.count(i) > 1})
-    unknown = sorted(set(ids) - set(prompts))
-    missing = sorted(set(prompts) - set(ids))
+    counts = Counter(p["id"] for p in preds)
+    dup = sorted(i for i, c in counts.items() if c > 1)
+    unknown = sorted(set(counts) - set(prompts))
+    missing = sorted(set(prompts) - set(counts))
     if dup:
         rep.errors.append(f"{len(dup)} duplicate ids, e.g. {dup[:3]}")
     if unknown:
@@ -75,11 +81,16 @@ def validate(pred_path: str | Path, test_rows: list[dict], require_both: bool = 
             if not isinstance(ml, list) or not all(isinstance(x, str) for x in ml):
                 rep.errors.append(f"{p['id']}: multi_label must be a list of strings")
                 continue
+            if any(not x.strip() for x in ml):
+                rep.errors.append(f"{p['id']}: empty name in multi_label")
+                continue
             low = [x.lower() for x in ml]
             if len(set(low)) != len(low):
                 rep.warnings.append(f"{p['id']}: repeated name in multi_label")
             text = prompts.get(p["id"], "")
-            absent = [x for x in ml if x.lower() not in text.lower()]
+            # a whole name, not a piece of a word ("Al" must not match "Alice")
+            absent = [x for x in ml if not re.search(rf"(?<![\w'\u2019-]){re.escape(x.strip())}(?![\w-])",
+                                                         text, re.IGNORECASE)]
             if absent:
                 rep.warnings.append(f"{p['id']}: names not found in the puzzle: {absent[:3]}")
     return rep

@@ -169,7 +169,7 @@ def render(sp: SP, rng: random.Random) -> dict:
                      "utterances": [[w, u] for w, u in sp.utts],
                      # display order of the sentences in each prompt (indices into utterances)
                      "order_binary": order_b, "order_multi": order,
-                     "stmt_speakers": sp.stmt_speakers, "query_witness": sp.query_witness,
+                     "stmt": sp.stmt, "stmt_speakers": sp.stmt_speakers, "query_witness": sp.query_witness,
                      "layout": sp.layout, "noun": sp.noun[0], "flags": sp.flags}}
 
 
@@ -193,17 +193,24 @@ def _reaches(src: str, dst: str, attacks: list[tuple[str, str]]) -> bool:
 def _fresh(rng, sp: SP, n: int) -> list[str]:
     pool = ["Ambrose", "Beatrix", "Cosmin", "Dorian", "Esme", "Florin", "Gideon", "Hester", "Ignatius",
             "Jolene", "Kasimir", "Leopold", "Mirela", "Nestor", "Octavia", "Petra", "Quentin", "Radu"]
-    taken = set(sp.witnesses)
+    # not a witness, and not a name the text already uses (a distractor "Cosmin is a spy"
+    # would turn into a real attack on the new witness)
+    taken = set(sp.witnesses) | {x for _, u in sp.utts for x in re.findall(r"[A-Z][\w'-]*", u)}
     return rng.sample([x for x in pool if x not in taken], n)
 
 
 def t_nonce(sp: SP, rng) -> SP:
+    """Invented attack word and reporting verbs. The rule's phrase is replaced wherever a
+    sentence uses it (attacks with one or several targets, pronoun sentences, denials,
+    decoys, distractors), so no sentence keeps an English phrase the rule no longer
+    declares; the queried statement stays as the question asks it."""
     old, new = sp.phrase, rng.choice(NONCE_PHRASES)
+    pat = re.compile(rf"\b(is|are|was|were|be) {re.escape(old)}(?![\w-])")
     utts = []
     for w, s in sp.utts:
         s = s.replace(" says that ", f" {rng.choice(NONCE_VERBS)} that ", 1)
-        if s.endswith(f" is {old}") and any(a == w for a, _ in sp.attacks):
-            s = s[: -len(old)] + new
+        if not s.endswith(f" that {sp.stmt}"):
+            s = pat.sub(lambda m: f"{m.group(1)} {new}", s)
         utts.append((w, s))
     sp.utts, sp.phrase = utts, new
     return sp
@@ -221,10 +228,15 @@ def t_multitarget(sp: SP, rng) -> SP:
         if not cands:
             continue
         t2 = rng.choice(cands)
+        tmpl = rng.choice(["{a} is {p}, and so is {b}", "{a} is {p} and that {b} is {p} too"])
+        # rewrite only the sentence that carries the attack on t1 (after `coref` the witness
+        # also has a fact sentence, which must stay), keeping its frame ("He also says")
+        k = next((i for i, (s, u) in enumerate(sp.utts) if s == w and u.endswith(f"{t1} is {sp.phrase}")), None)
+        if k is None:
+            continue
         sp.attacks.append((w, t2))
-        tmpl = rng.choice(["Witness {w} says that {a} is {p}, and so is {b}",
-                           "Witness {w} says that {a} is {p} and that {b} is {p} too"])
-        sp.utts = [(s, tmpl.format(w=w, a=t1, b=t2, p=sp.phrase) if s == w else u) for s, u in sp.utts]
+        frame = sp.utts[k][1].split(" that ", 1)[0]
+        sp.utts[k] = (w, f"{frame} that " + tmpl.format(a=t1, b=t2, p=sp.phrase))
         done += 1
     return sp
 
@@ -307,7 +319,11 @@ def t_hardnames(sp: SP, rng) -> SP:
     new, taken = {}, set()
     for w in sp.witnesses:
         style = rng.choice(["title", "initials", "diacritics", "diacritics"])
+        tries = 0
         while True:
+            tries += 1
+            if tries % 50 == 0:   # this style has run out of new names: try another one
+                style = rng.choice(["title", "initials", "diacritics"])
             if style == "title":
                 n = f"{rng.choice(['Dr.', 'Prof.', 'Mrs.', 'Mr.'])} {w} {rng.choice(HARD_LAST)}"
             elif style == "initials":

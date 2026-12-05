@@ -67,7 +67,7 @@ flowchart LR
     E -. "unclear cases (flags)" .-> L["LLM fallback"]
 ```
 
-1. **Extraction.** A rule-based parser reads the attack phrase declared in the rule and turns every testimony into an attack or a fact. Cases it cannot handle are flagged and routed to an LLM extractor (in progress).
+1. **Extraction.** A rule-based parser reads the attack phrase declared in the rule and turns every testimony into an attack or a fact. Cases it cannot handle are flagged and routed to an LLM extractor (Qwen3.5-4B, one call per testimony, names aligned to their spelling in the text). `src/argpart/system.py` runs three modes: parser only, LLM only, and hybrid (parser unless it raises a flag).
 2. **Solving.** Grounded semantics (Dung, 1995), computed as a fixed point: a witness is believed iff every attacker is defeated. The solver needs no recursion and terminates on cyclic graphs (cycles are left undecided and treated as not believed).
 3. **Comparison.** The pipeline is compared with an LLM that answers directly (zero-shot and chain-of-thought), as a function of graph depth.
 
@@ -90,18 +90,35 @@ The rule-based system is exact on the training distribution; the open question i
 
 ```text
 ├── src/argpart/
+│   ├── data.py            # fixed dev split, rebuilt from Hugging Face when data/ is absent
 │   ├── evaluate.py        # official metrics (macro-F1, strict accuracy, item F1)
 │   ├── solver.py          # grounded semantics, fixed-point labelling
 │   ├── parser.py          # rule-based prompt parser
 │   ├── metadata.py        # graph depth, shape, degrees, cycles
-│   └── pipeline.py        # parser + solver, flags and fallbacks
+│   ├── pipeline.py        # parser + solver, flags and fallbacks
+│   ├── llm_extract.py     # LLM extractor: segmentation, prompts, output parsing, name alignment
+│   ├── query.py           # Task 1: which testimony (or witness) the question is about
+│   ├── engine.py          # vLLM wrapper + on-disk answer cache (resumable runs)
+│   ├── system.py          # full system: parser / LLM / hybrid
+│   ├── submission.py      # checks a submission file against the official format
+│   ├── ood.py             # 6 shifted dev sets (template, verbs, synonyms, names, mentions, size)
+│   ├── stress.py          # stress suite: 19 axes, edits of the official text
+│   ├── synth.py           # synthetic suite: the same 19 axes, graph first (Steging et al.)
+│   └── audit.py           # gold audit: second solver, text vs graph, rendering
 ├── scripts/
 │   ├── analyze_data.py    # exploratory data report
 │   ├── make_splits.py     # fixed train/dev split
+│   ├── make_ood.py, make_stress.py, make_synth.py            # generated dev sets
+│   ├── audit_stress.py, mutation_test_audit.py, validate_synth.py   # checks of their gold answers
 │   ├── baseline_trivial.py
-│   └── run_parser_solver.py
+│   ├── run_parser_solver.py
+│   ├── llm_bakeoff.py     # extractor bake-off (notebooks 01-02)
+│   ├── run_system.py      # full system, all modes, cached (notebooks 03-04)
+│   ├── compare_suites.py  # stress vs synthetic suite, axis by axis
+│   └── validate_submission.py
+├── notebooks/             # Colab runs (GPU): bake-off, OOD sets, full system, stress + synthetic suites
 ├── tests/                 # unit tests (pytest)
-├── configs/splits/        # dev ids (versioned)
+├── configs/               # dev ids (versioned), probe testimonies
 ├── notes/                 # research log, data findings, decisions, results
 ├── data/                  # not versioned; created by the scripts
 └── runs/                  # not versioned; one folder per experiment
@@ -161,8 +178,8 @@ Predictions follow the official submission format, one JSON object per line:
 - [x] Rule-based parser, graph metadata, data analysis
 - [x] Fixed, stratified dev split
 - [ ] Direct-LLM baselines (zero-shot, chain-of-thought)
-- [ ] Synthetic out-of-distribution dev sets
-- [ ] LLM graph extractor (prompting, then LoRA)
+- [x] Synthetic out-of-distribution dev sets (6 OOD sets, a 19-axis stress suite, a graph-first synthetic suite)
+- [x] LLM graph extractor (prompting; LoRA dropped, see `notes/decisions.md`) and the hybrid system
 - [ ] Official submission (deadline: Dec 11, 2026, AoE)
 - [ ] System description paper (Dec 31, 2026)
 

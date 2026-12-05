@@ -1,7 +1,6 @@
-from argpart.audit import PRONOUN_START, audit_row
+from argpart.audit import PRONOUN_START, audit_row, grounded_by_characteristic_function
 from argpart.llm_extract import segment
 from argpart.ood import case_from_row
-from argpart.solver import answer_multi_label
 from argpart.stress import AXES, base, make_axis, t_cycles, t_multitarget
 
 HEAD = ("The following is a reasoning puzzle. Witnesses should always be believed\n"
@@ -18,7 +17,9 @@ def test_every_axis_is_consistent():
     for axis in [a for a in AXES if a != "huge"]:          # "huge" needs hundreds of names
         for r in make_axis(axis, [ROW] * 4, n=4):
             g = r["gold"]
-            assert r["multi_label"] == answer_multi_label(g["witnesses"], [tuple(a) for a in g["attacks"]])
+            # gold vs a second, independent solver (the generator itself uses solver.py)
+            ins = grounded_by_characteristic_function(g["witnesses"], [tuple(a) for a in g["attacks"]])
+            assert set(r["multi_label"]) == ins and len(r["multi_label"]) == len(ins), (axis, r["id"])
             text = r["multi_label_prompt"].lower()
             assert all(w.lower() in text for w in g["witnesses"]), (axis, r["id"])
             assert not audit_row(r), (axis, r["id"], audit_row(r))

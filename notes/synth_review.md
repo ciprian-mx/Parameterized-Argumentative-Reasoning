@@ -36,13 +36,13 @@ IN = believed by the grounded solver. Read the sentence, decide yourself, compar
 
 | # | Sentence | Speaker | Gold label |
 |---|---|---|---|
-| 1 | Witness jean-luc wiśniewska disputes that dame salvador al-hashimi is fabricating | jean-luc wiśniewska | no attack |
+| 1 | Witness jean-luc wiśniewska disputes that dame salvador al-hashimi is fabricating | jean-luc wiśniewska | no attack (denial / question / retracted) |
 | 2 | Witness rev. daisy st. john says that aoife wiśniewska is fabricating | rev. daisy st. john | attacks aoife wiśniewska |
 | 3 | Witness dame jeremiah wiśniewska says that aoife wiśniewska is fabricating | dame jeremiah wiśniewska | attacks aoife wiśniewska |
 | 4 | Witness j. d. mcallister says that aoife wiśniewska is fabricating | j. d. mcallister | attacks aoife wiśniewska |
-| 5 | Witness c. t. al-hashimi says that the accusation that aoife wiśniewska is fabricating is wrong | c. t. al-hashimi | no attack |
+| 5 | Witness c. t. al-hashimi says that the accusation that aoife wiśniewska is fabricating is wrong | c. t. al-hashimi | no attack (denial / question / retracted) |
 | 6 | Witness j. r. wiśniewska says that rev. daisy st. john is fabricating | j. r. wiśniewska | attacks rev. daisy st. john |
-| 7 | Witness dame salvador al-hashimi disputes that rev. daisy st. john is fabricating | dame salvador al-hashimi | no attack |
+| 7 | Witness dame salvador al-hashimi disputes that rev. daisy st. john is fabricating | dame salvador al-hashimi | no attack (denial / question / retracted) |
 | 8 | Witness aoife wiśniewska says that the defendant paid the witness | aoife wiśniewska | no attack |
 | 9 | Witness ngọc lan al-hashimi says that dame jeremiah wiśniewska is fabricating | ngọc lan al-hashimi | attacks dame jeremiah wiśniewska |
 | 10 | Witness rev. amari de la cruz says that aoife wiśniewska is fabricating | rev. amari de la cruz | attacks aoife wiśniewska |
@@ -177,14 +177,14 @@ IN = believed by the grounded solver. Read the sentence, decide yourself, compar
 | 1 | Witness Daisy says that Madelyn is fabricating | Daisy | attacks Madelyn |
 | 2 | Witness Jeremiah says that Madelyn is fabricating | Jeremiah | attacks Madelyn |
 | 3 | Witness Juliet says that Madelyn is fabricating | Juliet | attacks Madelyn |
-| 4 | Witness Wren says that, were James fabricating, the case would fall apart | Wren | no attack |
+| 4 | Witness Wren says that, were James fabricating, the case would fall apart | Wren | no attack (denial / question / retracted) |
 | 5 | Witness James says that Daisy is fabricating | James | attacks Daisy |
 | 6 | Witness Madelyn says that the defendant paid the witness | Madelyn | no attack |
 | 7 | Witness Sophia says that Jeremiah is fabricating | Sophia | attacks Jeremiah |
 | 8 | Witness Amari says that Madelyn is fabricating | Amari | attacks Madelyn |
-| 9 | Witness Kinsley once believed that Amari was fabricating, but not anymore | Kinsley | no attack |
+| 9 | Witness Kinsley once believed that Amari was fabricating, but not anymore | Kinsley | no attack (denial / question / retracted) |
 | 10 | Witness David says that James is fabricating | David | attacks James |
-| 11 | Witness Holly says that, were Daisy fabricating, the case would fall apart | Holly | no attack |
+| 11 | Witness Holly says that, were Daisy fabricating, the case would fall apart | Holly | no attack (denial / question / retracted) |
 
 - **IN (Task 2 gold):** Amari, Daisy, David, Holly, Juliet, Kinsley, Sophia, Wren
 - **Task 1:** Final question: can we believe that the defendant paid the witness? → about **Madelyn** → gold **no**
@@ -193,16 +193,16 @@ IN = believed by the grounded solver. Read the sentence, decide yourself, compar
 
 | # | Sentence | Speaker | Gold label |
 |---|---|---|---|
-| 1 | Witness Lizbeth once believed that Mia was lying, but not anymore | Lizbeth | no attack |
+| 1 | Witness Lizbeth once believed that Mia was lying, but not anymore | Lizbeth | no attack (denial / question / retracted) |
 | 2 | Witness Azura says that Lincoln is lying | Azura | attacks Lincoln |
-| 3 | Witness Melanie is unsure whether Harrison is lying | Melanie | no attack |
+| 3 | Witness Melanie is unsure whether Harrison is lying | Melanie | no attack (denial / question / retracted) |
 | 4 | Witness Lucy says that Jayden is lying | Lucy | attacks Jayden |
-| 5 | Witness Mia is unsure whether Ophelia is lying | Mia | no attack |
-| 6 | Witness Jovie asks the court whether Lincoln is lying | Jovie | no attack |
-| 7 | Witness Zafira says that, were Ivy lying, the case would fall apart | Zafira | no attack |
+| 5 | Witness Mia is unsure whether Ophelia is lying | Mia | no attack (denial / question / retracted) |
+| 6 | Witness Jovie asks the court whether Lincoln is lying | Jovie | no attack (denial / question / retracted) |
+| 7 | Witness Zafira says that, were Ivy lying, the case would fall apart | Zafira | no attack (denial / question / retracted) |
 | 8 | Witness Lincoln says that the invoice was paid | Lincoln | no attack |
 | 9 | Witness Ivy says that Azura is lying | Ivy | attacks Azura |
-| 10 | Witness Harrison once believed that Lucy was lying, but not anymore | Harrison | no attack |
+| 10 | Witness Harrison once believed that Lucy was lying, but not anymore | Harrison | no attack (denial / question / retracted) |
 | 11 | Witness Jayden says that Ivy is lying | Jayden | attacks Ivy |
 | 12 | Witness Ophelia says that Lucy is lying | Ophelia | attacks Lucy |
 
@@ -1471,13 +1471,13 @@ IN = believed by the grounded solver. Read the sentence, decide yourself, compar
 | # | Sentence | Speaker | Gold label |
 |---|---|---|---|
 | 1 | Witness Azura says that Lincoln is lying | Azura | attacks Lincoln |
-| 2 | Witness Brooks disputes that Lincoln is lying | Brooks | no attack |
-| 3 | Witness Roman disputes that Lucy is lying | Roman | no attack |
-| 4 | Witness Eloise says that the accusation that Ophelia is lying is wrong | Eloise | no attack |
+| 2 | Witness Brooks disputes that Lincoln is lying | Brooks | no attack (denial / question / retracted) |
+| 3 | Witness Roman disputes that Lucy is lying | Roman | no attack (denial / question / retracted) |
+| 4 | Witness Eloise says that the accusation that Ophelia is lying is wrong | Eloise | no attack (denial / question / retracted) |
 | 5 | Witness Lucy says that Jayden is lying | Lucy | attacks Jayden |
 | 6 | Witness Lincoln says that the invoice was paid | Lincoln | no attack |
 | 7 | Witness Ivy says that Azura is lying | Ivy | attacks Azura |
-| 8 | Witness Camille says that it would be a mistake to think that Azura is lying | Camille | no attack |
+| 8 | Witness Camille says that it would be a mistake to think that Azura is lying | Camille | no attack (denial / question / retracted) |
 | 9 | Witness Jayden says that Ivy is lying | Jayden | attacks Ivy |
 | 10 | Witness Ophelia says that Lucy is lying | Ophelia | attacks Lucy |
 
@@ -1488,15 +1488,15 @@ IN = believed by the grounded solver. Read the sentence, decide yourself, compar
 
 | # | Sentence | Speaker | Gold label |
 |---|---|---|---|
-| 1 | Witness Kennedy disputes that Brooks is unworthy of belief | Kennedy | no attack |
-| 2 | Witness Sienna disputes that Aubree is unworthy of belief | Sienna | no attack |
+| 1 | Witness Kennedy disputes that Brooks is unworthy of belief | Kennedy | no attack (denial / question / retracted) |
+| 2 | Witness Sienna disputes that Aubree is unworthy of belief | Sienna | no attack (denial / question / retracted) |
 | 3 | Witness Aubrey says that Emma is unworthy of belief | Aubrey | attacks Emma |
 | 4 | Witness Cassie says that Roslyn is unworthy of belief | Cassie | no attack |
 | 5 | Witness Hudson says that Brooks is unworthy of belief | Hudson | attacks Brooks |
 | 6 | Witness Brooks says that the drawer was forced open | Brooks | no attack |
 | 7 | Witness Emma says that Cassie is unworthy of belief | Emma | attacks Cassie |
-| 8 | Witness Orion disputes that Greyson is unworthy of belief | Orion | no attack |
-| 9 | Witness Xavier disputes that Sienna is unworthy of belief | Xavier | no attack |
+| 8 | Witness Orion disputes that Greyson is unworthy of belief | Orion | no attack (denial / question / retracted) |
+| 9 | Witness Xavier disputes that Sienna is unworthy of belief | Xavier | no attack (denial / question / retracted) |
 | 10 | Witness Tobias says that Aubrey is unworthy of belief | Tobias | attacks Aubrey |
 | 11 | Witness Aubree says that Greyson is unworthy of belief | Aubree | attacks Greyson |
 | 12 | Witness Ian says that Hudson is unworthy of belief | Ian | attacks Hudson |

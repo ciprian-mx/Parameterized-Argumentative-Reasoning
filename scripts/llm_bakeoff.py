@@ -167,13 +167,13 @@ def main():
 
     summary = []
     for k, (name, path) in enumerate(sets):
-        rows = load_dev(path) if path.endswith("splits/dev.jsonl") else load_jsonl(path)
+        rows = load_dev(path) if Path(path).as_posix().endswith("splits/dev.jsonl") else load_jsonl(path)
         puzzles = subset(rows, args.n_dev)
         probes = [] if (args.no_probes or k > 0) else load_jsonl(args.probes)
         reqs = build_requests(puzzles, probes, few_shot)
         print(f"[{name}] {len(puzzles)} puzzles, {len(reqs)} requests")
         t0 = time.time()
-        outs = engine.generate([r["messages"] for r in reqs], [json_schema(r["witnesses"]) for r in reqs])
+        outs = engine.generate([r["messages"] for r in reqs], [json_schema() for r in reqs])
         out_dir = Path(args.out) if single else Path(args.out) / name
         s = score_set(name, path, puzzles, reqs, outs, out_dir, time.time() - t0, meta)
         d = s["dev"]

@@ -772,7 +772,7 @@ def _row(w: World, c: Cfg, rng, rid: str, axis: str, plain: bool = False) -> dic
                      "order_binary": order_b, "order_multi": order_m,
                      "kinds": [k for _, _, k, _ in sents],
                      "utt_targets": [[nm[t] for t in tt] for _, _, _, tt in sents],
-                     "stmt_speakers": stmt_speakers, "query_witness": qw,
+                     "stmt": w.stmt, "stmt_speakers": stmt_speakers, "query_witness": qw,
                      "layout": layout, "noun": noun, "flags": [] if plain else list(c.flags),
                      "base_names": list(w.names), "closed_form": cf,
                      "profile": None if prof is None else {"dev_id": prof.dev_id, "index": prof.index,

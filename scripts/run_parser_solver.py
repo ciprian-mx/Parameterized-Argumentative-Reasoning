@@ -38,7 +38,7 @@ def main():
     flag_counts = Counter(fl for p in preds for fl in p.flags)
     summary = {"data": args.data, "n": len(preds),
                "n_flagged": sum(1 for p in preds if p.flags), "flags": dict(flag_counts)}
-    if "binary" in rows[0]:
+    if rows and "binary" in rows[0]:
         summary["scores"] = evaluate(rows, [p.to_submission() for p in preds])
     (out / "scores.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(json.dumps(summary, indent=2))

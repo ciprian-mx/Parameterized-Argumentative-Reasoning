@@ -50,7 +50,7 @@ def test_messages_and_schema():
     assert msgs[0]["role"] == "system" and len(msgs) == 2 + 2 * len(FEW_SHOT)
     assert msgs[-1]["content"].endswith("Testimony: Witness Aria says that Sophia is a spy")
     assert len(build_messages("Rule", W, "x", few_shot=False)) == 2
-    sch = json_schema(W)
+    sch = json_schema()
     assert sch["properties"]["speaker"] == {"type": "string"}
     assert {"type": "null"} in sch["properties"]["attacks"]["anyOf"]
 
@@ -61,8 +61,15 @@ def test_parse_output():
     assert parse_output("no json here", W).flags == ["invalid_json"]
     r = parse_output('{"speaker": "Bob", "attacks": "Zed"}', W)
     assert r.attacks is None and r.flags == ["unknown_speaker", "target_not_witness"]
-    r = parse_output('{"speaker": "Aria", "attacks": "Aria"}', W)
-    assert r.attacks is None and r.flags == ["self_attack"]
+    # a self-attack is kept (the witness is undecided, D2) ...
+    r = parse_output('{"speaker": "Aria", "attacks": "Aria"}', W, "Witness Aria says that Aria is a spy")
+    assert r.attacks == "Aria" and r.flags == ["self_attack"]
+    # ... unless the name occurs once: the model copied the speaker into "attacks"
+    r = parse_output('{"speaker": "Aria", "attacks": "Aria"}', W, "Witness Aria says that the car is red")
+    assert r.attacks is None and r.flags == ["self_attack_dropped"]
+    # "null" written as a string is no name
+    r = parse_output('{"speaker": "null", "attacks": "null"}', None, "The same witness also says that Bo is a spy")
+    assert (r.speaker, r.attacks) == (None, None) and "unknown_speaker" in r.flags
 
 
 def test_few_shot_is_valid_json():
@@ -113,3 +120,53 @@ def test_parse_output_aligns_then_snaps():
     # Both Janiah and Janiyah are witnesses: the enum-free answer must not pick the wrong one.
     r = parse_output('{"speaker": "Janiyah", "attacks": "Emory"}', ["Janiah", "Janiyah", "Emory"], line)
     assert (r.speaker, r.attacks) == ("Janiah", "Emory") and r.flags == ["name_aligned"]
+
+
+# --------------------------------------------------------------------------- audit fixes (Dec 4)
+
+def test_segment_on_every_layout():
+    """Question anywhere (first, last, before a footer), rule before or after the facts,
+    headings ("The facts are:", "Testimonies:") never read as testimonies."""
+    from argpart.stress import make_axis
+    from argpart.synth import make_suite
+    from test_stress import ROW
+    rows = make_axis("layout", [ROW] * 40, n=40)
+    rows += make_suite([dict(ROW, id=f"train-{i:04d}") for i in range(40)], n=40, axes=["layout"])["layout"]
+    seen = set()
+    for r in rows:
+        g = r["gold"]
+        seen.add(g["layout"])
+        for key in ("binary_prompt", "multi_label_prompt"):
+            s = segment(r[key])
+            assert "believable testimony" in s.rule, (g["layout"], key, s.rule)
+            assert s.question and s.question.endswith("?") and s.question in r[key], (g["layout"], s.question)
+            if g["layout"] not in ("paragraph", "multi", "inline", "block"):      # one sentence per line
+                assert len(s.testimonies) == len(g["utterances"]), (g["layout"], key, s.testimonies)
+            assert not any(t.endswith(":") for t in s.testimonies), (g["layout"], s.testimonies)
+    assert {"numbered", "bullets", "no_colon", "question_first", "rule_after",
+            "lettered", "labelled", "star", "rule_last"} <= seen
+
+
+def test_clean_name_edge_cases():
+    from argpart.llm_extract import clean_name
+    assert clean_name("Source Ana") == "Ana" and clean_name("witnesses Bob") == "Bob"
+    assert clean_name("Witness") == "Witness"                   # a bare role noun is left alone
+    assert clean_name("Bob.") == "Bob" and clean_name("Bob,") == "Bob"
+    assert clean_name("John Jr.") == "John Jr." and clean_name("A. B.") == "A. B."
+    assert clean_name("Dr. Ana Pop.") == "Dr. Ana Pop"
+    for junk in ("null", "None", "n/a", "  ", "", None, 3, True, ["Ana"]):
+        assert clean_name(junk) is None, junk
+
+
+def test_align_keeps_periods_and_apostrophes_of_the_name_as_written():
+    from argpart.llm_extract import align_to_line
+    line = "Witness John Jr. says that Amy is lying"
+    assert align_to_line("John Jr", line) == "John Jr."                       # the period is part of it
+    assert align_to_line("J Smith", "Witness J. Smith says that Amy is lying") == "J. Smith"
+    assert align_to_line("Amy", "Witness Bob says that Amy is lying.") == "Amy"  # sentence-final period
+    assert align_to_line("OBrien", "Witness O'Brien says that Amy is lying") == "O'Brien"
+    # "Brien" is not a word of "O'Brien" (no match inside a name), and too far to be aligned
+    assert align_to_line("Brien", "Witness O'Brien says that Amy is lying") == "Brien"
+    # a possessive is still a mention of the name
+    r = parse_output('{"speaker": "Ana", "attacks": "Bob"}', None, "Witness Ana says that Bob's story is a lie")
+    assert (r.speaker, r.attacks) == ("Ana", "Bob")

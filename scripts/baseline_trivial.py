@@ -35,7 +35,7 @@ def main():
 
     empty = sum(1 for p in preds if not p["multi_label"])
     print(f"{len(preds)} predicții; {empty} puzzle-uri fără niciun martor găsit de regex")
-    if "binary" in rows[0]:
+    if rows and "binary" in rows[0]:
         scores = evaluate(rows, preds)
         (out / "scores.json").write_text(json.dumps(scores, indent=2), encoding="utf-8")
         print(json.dumps(scores, indent=2))

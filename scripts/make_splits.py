@@ -24,8 +24,8 @@ def stratum(row: dict) -> str:
     pz = parse_prompt(row["binary_prompt"])
     meta = graph_metadata(pz.witnesses, pz.attacks, pz.queried[0] if pz.queried else None)
     depth = meta.get("query_depth") or 0
-    bucket = next(f"{lo}-{hi}" for lo, hi in DEPTH_BUCKETS if lo <= depth <= hi) if depth else "0"
-    return f"{meta.get('shape', 'unknown')}|{bucket}|{row['binary']}"
+    bucket = next((f"{lo}-{hi}" for lo, hi in DEPTH_BUCKETS if lo <= depth <= hi), "100+") if depth else "0"
+    return f"{meta.get('shape') or 'unknown'}|{bucket}|{row['binary']}"
 
 
 def write_jsonl(path: Path, rows: list[dict]) -> None:

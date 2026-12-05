@@ -4,3 +4,5 @@ runs/*
 __pycache__/
 .venv/
 *.safetensors
+*.egg-info/
+.pytest_cache/

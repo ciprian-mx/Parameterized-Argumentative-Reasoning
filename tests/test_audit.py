@@ -67,3 +67,54 @@ def test_sentence_missing_or_out_of_order_is_caught():
     u = r["gold"]["utterances"][0][1]
     r["binary_prompt"] = r["binary_prompt"].replace(u, "")
     assert any(p.startswith("NOT_RENDERED") for p in audit_row(r))
+
+
+# --------------------------------------------------------------------------- checks added Dec 4
+
+def _replace_sentence(r, old, new):
+    for key in ("binary_prompt", "multi_label_prompt"):
+        r[key] = r[key].replace(old, new)
+    for u in r["gold"]["utterances"]:
+        if u[1] == old:
+            u[1] = new
+
+
+def _phrase(r):
+    from argpart.audit import RULE_PHRASE
+    return RULE_PHRASE.search(" ".join(r["multi_label_prompt"].split())).group(1)
+
+
+def test_attack_without_the_rule_phrase_is_caught():
+    # "Y is unreliable" while the rule says the invented phrase: not an attack by the rule
+    r = copy.deepcopy(make_axis("nonce", [ROW], n=1)[0])
+    g, p = r["gold"], _phrase(r)
+    a, t = next((a, t) for a, t in g["attacks"] if a != t)
+    sp, u = next((sp, u) for sp, u in g["utterances"] if sp == a and t in u and p in u)
+    _replace_sentence(r, u, u.replace(p, "unreliable"))
+    assert f"ATTACK_WITHOUT_RULE_PHRASE {a}->{t}" in audit_row(r)
+
+
+def test_self_accusation_without_a_self_attack_is_caught():
+    r = copy.deepcopy(_coref_puzzle())
+    g = r["gold"]
+    attackers = {a for a, _ in g["attacks"]}
+    sp, u = next((sp, u) for sp, u in g["utterances"] if sp and sp not in attackers and sp in u)
+    _replace_sentence(r, u, f"Witness {sp} says that {sp} is {_phrase(r)}")
+    assert any(x.startswith(f"UNEXPLAINED_SELF {sp}") for x in audit_row(r))
+
+
+def test_a_speaker_who_is_not_a_witness_is_caught():
+    r = copy.deepcopy(_coref_puzzle())
+    r["gold"]["utterances"][0][0] = "Zed"
+    assert "PHANTOM_SPEAKER" in audit_row(r)
+
+
+def test_a_question_about_another_statement_or_witness_is_caught():
+    r = copy.deepcopy(_coref_puzzle())
+    r["gold"]["stmt"] = "the moon is made of cheese"
+    assert "QUESTION_NOT_ABOUT_GOLD_STATEMENT" in audit_row(r)
+    r = next(x for x in make_axis("questions", [ROW] * 30, n=30) if x["gold"]["query_witness"])
+    r = copy.deepcopy(r)
+    g = r["gold"]
+    g["query_witness"] = next(w for w in g["witnesses"] if w != g["query_witness"])
+    assert "QUESTION_NOT_ABOUT_GOLD_WITNESS" in audit_row(r)

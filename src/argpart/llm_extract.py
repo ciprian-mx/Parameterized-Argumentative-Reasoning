@@ -52,23 +52,77 @@ FEW_SHOT = [
 # --------------------------------------------------------------------------- puzzle
 
 QUESTION_START = re.compile(r"^(final question|question)\b", re.IGNORECASE)
+# Answer-format lines ("End your answer with: ...", "E.g. Answer: [...]"): never testimonies.
+FOOTER = re.compile(r"^(end your answer with\b|e\.g\.\s*answer\b)", re.IGNORECASE)
+# The rule sentence itself, and the lines that may continue it ("... Now consider the /
+# following facts:").
+RULE_CORE = re.compile(r"reasoning puzzle|should always be believed|believable testimony|^(the\s+)?rule\s*:",
+                       re.IGNORECASE)
+RULE_LINE = re.compile(RULE_CORE.pattern + r"|now consider|consider the following|following facts", re.IGNORECASE)
+RULE_LABEL = re.compile(r"^(the\s+)?rule\s*:\s*", re.IGNORECASE)
 
 
 @dataclass
 class Segmented:
-    rule: str                 # header of the puzzle (rule + "Now consider ...")
-    testimonies: list[str]    # one entry per non-empty line between header and question
+    rule: str                 # the rule of the puzzle (+ "Now consider the following facts:")
+    testimonies: list[str]    # every other non-empty line, in order
     question: str | None
 
 
-def segment(prompt: str) -> Segmented:
-    """Split a puzzle into header, testimony lines and question.
+def _intro(line: str) -> bool:
+    """A short heading such as "Testimonies:" or "The facts are:"."""
+    return line.endswith(":") and len(line.split()) <= 6
 
-    Generic on purpose: it does not look for "Witness X says that". The header ends at
-    the first line ending with ':'; the question starts at the first line beginning
-    with "Question"/"Final question" (or, failing that, the last line with a '?').
-    Everything after the question (e.g. "End your answer with ...") is ignored.
+
+def segment(prompt: str) -> Segmented:
+    """Split a puzzle into rule, testimony lines and question, wherever they are.
+
+    Generic on purpose: it does not look for "Witness X says that". The question is the
+    first line beginning with "Question"/"Final question" (failing that, the last line
+    ending with '?'), anywhere in the prompt. The rule is the run of rule lines ("...
+    should always be believed unless there is believable testimony ... Now consider the
+    following facts:") in its paragraph, before or after the testimonies. Answer-format
+    lines and short headings ("Testimonies:") are dropped; every other line is a
+    testimony. On the official layout this gives exactly the header / lines / question
+    split of the first version.
     """
+    lines, para, pid, blank = [], [], 0, False
+    for raw in prompt.splitlines():
+        ln = raw.strip()
+        if not ln:
+            blank = True
+            continue
+        if blank and lines:
+            pid += 1
+        blank = False
+        lines.append(ln)
+        para.append(pid)
+    q = next((i for i, ln in enumerate(lines) if QUESTION_START.match(ln)), None)
+    if q is None:
+        q = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].endswith("?")), None)
+    skip = {i for i, ln in enumerate(lines) if FOOTER.match(ln)} | ({q} if q is not None else set())
+
+    r0 = next((i for i, ln in enumerate(lines) if i not in skip and RULE_CORE.search(ln)), None)
+    if r0 is None:      # no recognisable rule: the header ends at the first line ending with ':'
+        h_end = next((i for i, ln in enumerate(lines) if ln.endswith(":") and i not in skip), 0)
+        rule_idx = set(range(h_end + 1)) - skip if lines else set()
+    else:               # the run of rule lines around r0, inside its paragraph
+        a = b = r0
+        while a > 0 and para[a - 1] == para[r0] and (a - 1) not in skip and RULE_LINE.search(lines[a - 1]):
+            a -= 1
+        while b + 1 < len(lines) and para[b + 1] == para[r0] and (b + 1) not in skip \
+                and RULE_LINE.search(lines[b + 1]):
+            b += 1
+        rule_idx = set(range(a, b + 1))
+    rule = " ".join(lines[i] for i in sorted(rule_idx))
+    rule = RULE_LABEL.sub("", rule)
+    testimonies = [ln for i, ln in enumerate(lines) if i not in skip and i not in rule_idx and not _intro(ln)]
+    return Segmented(rule=rule, testimonies=testimonies, question=lines[q] if q is not None else None)
+
+
+def _segment_v1(prompt: str) -> Segmented:
+    """The first version (header = up to the first line ending with ':'), kept only to
+    check in the tests that the official layout is split exactly as before."""
     lines = [ln.strip() for ln in prompt.splitlines() if ln.strip()]
     h_end = next((i for i, ln in enumerate(lines) if ln.endswith(":")), 0)
     q = next((i for i in range(h_end + 1, len(lines)) if QUESTION_START.match(lines[i])), None)
@@ -101,7 +155,7 @@ def build_messages(rule: str, witnesses: list[str] | None, testimony: str,
     return msgs
 
 
-def json_schema(witnesses: list[str]) -> dict:
+def json_schema() -> dict:
     """Constrained decoding of the FORMAT only; names are free strings.
 
     v0 restricted both names to an enum of witnesses. The bake-off showed that this
@@ -127,14 +181,35 @@ THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
 OBJ_RE = re.compile(r"\{.*\}", re.DOTALL)
 
 
-WITNESS_PREFIX = re.compile(r"^witness\s+", re.IGNORECASE)
+# The noun the puzzle uses for its witnesses, sometimes copied in front of the name
+# ("witness Andrew", "Source Ana").
+ROLE_PREFIX = re.compile(r"^(?:witness|source|expert|agent|informant|observer|deponent|bystander|testifier)"
+                         r"(?:e?s)?\s+", re.IGNORECASE)
+# What the model writes when it has no name (the schema asks for a string).
+NULL_NAMES = {"null", "none", "nobody", "no one", "n/a", "unknown"}
+# A final period that belongs to the name: an initial ("J.") or one of these abbreviations.
+ABBREVIATIONS = {"jr", "sr", "st", "dr", "mr", "mrs", "ms", "prof", "rev", "det"}
+
+
+def _keeps_period(token: str) -> bool:
+    t = token.rstrip(".")
+    return len(t) <= 1 or t.lower() in ABBREVIATIONS
 
 
 def clean_name(name) -> str | None:
-    """Whitespace-normalized name without a leading 'witness ' ('witness Andrew')."""
-    if name is None:
+    """Whitespace-normalized name: no leading role noun ("witness Andrew" -> "Andrew"),
+    no trailing ',;:' and no sentence-final period ("Bob." -> "Bob"), but the period
+    of an initial or an abbreviation stays ("John Jr.", "A. B."). Not a string, or a
+    placeholder such as "null", -> None."""
+    if not isinstance(name, str):
         return None
-    n = WITNESS_PREFIX.sub("", " ".join(str(name).split())).strip(" .,;:")
+    n = " ".join(name.split())
+    n = ROLE_PREFIX.sub("", n) or n
+    n = n.strip(" ,;:")
+    while n.endswith(".") and n[:-1].split() and not _keeps_period(n.split()[-1]):
+        n = n[:-1].rstrip(" ,;:")
+    if n.lower() in NULL_NAMES:
+        return None
     return n or None
 
 
@@ -148,7 +223,7 @@ def _edit_distance(a: str, b: str) -> int:
     return prev[-1]
 
 
-WORD_RE = re.compile(r"[\w'-]+")
+WORD_RE = re.compile(r"[\w'\u2019-]+")
 
 
 def align_to_line(name: str | None, line: str) -> str | None:
@@ -157,24 +232,36 @@ def align_to_line(name: str | None, line: str) -> str | None:
     The model sometimes "corrects" rare names towards frequent spellings ("Janiah" ->
     "Janiyah", "Skya" -> "Skye", "Greyson" -> "Grayson"). The true name is always in
     the testimony, so: keep the name if it occurs in the line; otherwise take the
-    word n-gram of the line (same number of words, +-1) with the smallest edit
-    distance, if that distance is at most max(1, len(name) // 4). Capitalized
-    candidates win ties. Returns None only if `name` is None.
+    stretch of the line (same number of words, +-1) with the smallest edit distance,
+    if that distance is at most max(1, len(name) // 4). Candidates are copied from the
+    line as written, so "Dr. Ana Pop" keeps its period. Capitalized candidates win ties.
+    Returns None only if `name` is None.
     """
-    if name is None or _in_line(name, line):
-        return name
-    words = WORD_RE.findall(line)
+    if name is None:
+        return None
+    if _in_line(name, line):
+        return _with_period(name, line)
+    spans = [m.span() for m in WORD_RE.finditer(line)]
     n = len(name.split())
     best = None
     for k in {max(n - 1, 1), n, n + 1}:
-        for i in range(len(words) - k + 1):
-            cand = " ".join(words[i:i + k])
+        for i in range(len(spans) - k + 1):
+            cand = " ".join(line[spans[i][0]:spans[i + k - 1][1]].split())
             d = _edit_distance(cand.lower(), name.lower())
             key = (d, not cand[:1].isupper(), abs(k - n))
             if best is None or key < best[0]:
                 best = (key, cand)
     if best is not None and best[0][0] <= max(1, len(name) // 4):
-        return best[1]
+        return _with_period(best[1], line)
+    return name
+
+
+def _with_period(name: str, line: str) -> str:
+    """"John Jr" in "Witness John Jr. says ..." -> "John Jr." (the name as written)."""
+    if name.endswith(".") or not _keeps_period(name.split()[-1]):
+        return name
+    if re.search(rf"(?<![\w'\u2019-]){re.escape(name)}\.", line, re.IGNORECASE):
+        return name + "."
     return name
 
 
@@ -225,25 +312,36 @@ def parse_output(text: str, witnesses: list[str] | None, line: str | None = None
         speaker, attacks = raw_speaker, raw_attacks
         if speaker is None:
             flags.append("unknown_speaker")
-        if attacks is not None and speaker is not None and attacks.lower() == speaker.lower():
-            flags.append("self_attack")
+    else:
+        speaker = _snap(raw_speaker, witnesses)
+        if speaker is None:
+            flags.append("unknown_speaker")
+        attacks = _snap(raw_attacks, witnesses)
+        if raw_attacks is not None and attacks is None:
+            flags.append("target_not_witness")   # e.g. "Yara is not reliable", Yara not a witness
+    if attacks is not None and speaker is not None and attacks.lower() == speaker.lower():
+        # A real self-attack ("Witness Sam says that Sam is lying") names the witness twice;
+        # a single mention means the model copied the speaker into "attacks".
+        if line is not None and _count_in_line(speaker, line) < 2:
+            flags.append("self_attack_dropped")
             attacks = None
-        return LineResult(speaker, attacks, flags)
-    speaker = _snap(raw_speaker, witnesses)
-    if speaker is None:
-        flags.append("unknown_speaker")
-    raw_target = raw_attacks
-    attacks = _snap(raw_target, witnesses)
-    if raw_target is not None and attacks is None:
-        flags.append("target_not_witness")   # e.g. "Yara is not reliable", Yara not a witness
-    if attacks is not None and attacks == speaker:
-        flags.append("self_attack")
-        attacks = None
+        else:
+            flags.append("self_attack")    # kept: the witness is undecided (D2)
     return LineResult(speaker, attacks, flags)
 
 
+def _name_re(name: str) -> str:
+    # not inside a longer word, and not the tail of "O'Neil" / "D'Angelo"; a possessive
+    # after the name is fine ("In Bob's words, ...")
+    return rf"(?<![\w'\u2019-]){re.escape(name)}(?![\w-])"
+
+
 def _in_line(name: str, line: str) -> bool:
-    return re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", line, re.IGNORECASE) is not None
+    return re.search(_name_re(name), line, re.IGNORECASE) is not None
+
+
+def _count_in_line(name: str, line: str) -> int:
+    return len(re.findall(_name_re(name), line, re.IGNORECASE))
 
 
 def snap_to_speakers(results: list[LineResult], lines: list[str]) -> tuple[list[str], list[LineResult]]:

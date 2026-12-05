@@ -1,7 +1,7 @@
 
+from argpart.audit import grounded_by_characteristic_function
 from argpart.llm_extract import segment
 from argpart.ood import AXES, make_axis
-from argpart.solver import answer_multi_label
 
 LINES = ["Witness Sophia says that Grayson is a spy", "Witness Grayson says that the account was hacked",
          "Witness Aria says that Sophia is a spy", "Witness Aidan says that the car is red"]
@@ -19,8 +19,10 @@ def test_every_axis_is_consistent():
             g = r["gold"]
             for key, gl in (("binary_prompt", "lines_binary"), ("multi_label_prompt", "lines_multi")):
                 assert len(segment(r[key]).testimonies) == len(g[gl])
-            assert sorted(r["multi_label"]) == sorted(answer_multi_label(g["witnesses"], [tuple(a) for a in g["attacks"]]))
-            assert r["binary"] in ("yes", "no")
+            # gold vs a second, independent solver (the generator itself uses solver.py)
+            ins = grounded_by_characteristic_function(g["witnesses"], [tuple(a) for a in g["attacks"]])
+            assert set(r["multi_label"]) == ins and len(r["multi_label"]) == len(ins), (axis, r["id"])
+            assert r["binary"] == ("yes" if g["queried"] in ins else "no"), (axis, r["id"])
 
 
 def test_axes_change_the_surface():

@@ -10,6 +10,12 @@ L the tokens of a testimony line; the primary score is |S ∩ L| / |S| (is the w
 statement in the line?), the tie-breaker |S ∩ L| / |L| (how little else is in the
 line?). A unique line with primary score 1.0 is a confident match; anything else is
 reported as uncertain, so the caller can fall back to the LLM (`llm_messages`).
+
+Two more question shapes:
+  * a question about a witness ("can we believe witness Bob?") is answered by whether
+    that witness is believed (`witness_question`), not by matching a testimony;
+  * a statement made by several witnesses is believable if ANY of them is believed
+    (D15): `same_statement_lines` finds the other lines that assert the same claim.
 """
 from __future__ import annotations
 
@@ -17,7 +23,8 @@ import json
 import re
 from dataclasses import dataclass, field
 
-TOKEN_RE = re.compile(r"[a-z0-9]+(?:'[a-z]+)?")
+# letters of any alphabet ("Nguyễn", "Ștefan"), digits, and a clitic ("bob's")
+TOKEN_RE = re.compile(r"[^\W_]+(?:['\u2019][^\W\d_]+)?")
 QUESTION_PREFIX = re.compile(r"^\s*(?:final\s+question|question)\s*:\s*", re.IGNORECASE)
 # Scaffolding before the statement: "can we believe that", "should it be believed that", ...
 SCAFFOLD = re.compile(
@@ -34,8 +41,8 @@ def queried_statement(question: str) -> str:
     q = QUESTION_PREFIX.sub("", question.strip())
     q = q.split("?")[0]
     stripped = SCAFFOLD.sub("", q)
-    if stripped == q and " that " in q:   # unknown scaffolding: keep what follows "that"
-        stripped = q.split(" that ", 1)[1]
+    if stripped == q and re.search(r"\sthat\s", q, re.IGNORECASE):   # unknown scaffolding
+        stripped = re.split(r"\sthat\s", q, maxsplit=1, flags=re.IGNORECASE)[1]
     return stripped.strip(" .")
 
 
@@ -60,6 +67,69 @@ def match_query(question: str, testimonies: list[str]) -> QueryMatch:
     tied = [i for p, r, i in scored if (p, r) == best[:2]]
     confident = best[0] == 1.0 and len(tied) == 1
     return QueryMatch(best[2] if len(tied) == 1 else None, best[0], confident, tied)
+
+
+# --------------------------------------------------------------------------- other question shapes
+
+# Words a question about a witness may contain besides the name.
+WITNESS_QUESTION_WORDS = {
+    "final", "question", "can", "could", "should", "may", "must", "we", "you", "one", "i", "it", "is",
+    "are", "be", "to", "the", "a", "believe", "believed", "believable", "trust", "trusted",
+    "trustworthy", "credible", "reliable", "accept", "accepted", "still", "really",
+    "witness", "witnesses", "source", "sources", "expert", "experts", "agent", "agents", "informant",
+    "informants", "observer", "observers", "deponent", "deponents", "bystander", "bystanders",
+    "testifier", "testifiers",
+}
+
+
+def _name_pattern(name: str) -> re.Pattern:
+    return re.compile(rf"(?<![\w'\u2019-]){re.escape(name)}(?![\w-])", re.IGNORECASE)
+
+
+def witness_question(question: str, witnesses: list[str]) -> str | None:
+    """The witness a question asks about ("can we believe witness Bob?", "is witness
+    Bob to be believed?"), or None if the question asks about a statement."""
+    q = QUESTION_PREFIX.sub("", (question or "").strip()).split("?")[0]
+    if re.search(r"\bthat\b", q, re.IGNORECASE):
+        return None                       # "... believe that <statement>"
+    for name in sorted(witnesses, key=len, reverse=True):   # "Ana Pop" before "Ana"
+        pat = _name_pattern(name)
+        if pat.search(q):
+            rest = set(tokens(pat.sub(" ", q)))
+            return name if rest <= WITNESS_QUESTION_WORDS else None
+    return None
+
+
+# The part of a testimony before "that" that turns it into something else than an
+# assertion of the claim ("denies that", "asks whether", "doubts that", ...).
+NOT_ASSERTED = re.compile(r"\b(not|no|never|den(?:y|ies|ied)|doubts?|disputes?|rejects?|false|whether|if|"
+                          r"wonders?|asks?|unsure|mistake|wrong|once|used to)\b", re.IGNORECASE)
+
+
+def _claim(line: str) -> tuple[str, tuple[str, ...]] | None:
+    m = re.search(r"\bthat\b", line, re.IGNORECASE)
+    if not m:
+        return None
+    return line[:m.start()], tuple(tokens(line[m.end():]))
+
+
+def same_statement_lines(i: int, testimonies: list[str]) -> list[int]:
+    """Line i and every other line that asserts the same claim (same words after "that",
+    asserted, not denied or questioned). If line i itself only denies or questions the
+    claim ("Eve denies that ..."), the lines that assert it are returned instead (the
+    question asks about their statement); if no line asserts it, [i].
+    In the official data the queried statement is made by one witness, so this returns [i]."""
+    own = _claim(testimonies[i])
+    if own is None or not own[1]:
+        return [i]
+    asserting = []
+    for j, line in enumerate(testimonies):
+        c = _claim(line) if j != i else None
+        if c and c[1] == own[1] and not NOT_ASSERTED.search(c[0]) and len(tokens(c[0])) <= 8:
+            asserting.append(j)
+    if asserting and NOT_ASSERTED.search(own[0]):
+        return asserting
+    return [i] + asserting
 
 
 # --------------------------------------------------------------------------- LLM fallback
@@ -101,9 +171,11 @@ def llm_schema(n_lines: int) -> dict:
 
 
 def parse_llm_line(text: str, n_lines: int) -> int | None:
-    m = re.search(r"\{.*\}", text or "", re.DOTALL)
+    text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.DOTALL)
+    m = re.search(r"\{.*\}", text, re.DOTALL)
     try:
         line = json.loads(m.group(0))["line"] if m else None
     except (json.JSONDecodeError, KeyError, TypeError):
         return None
-    return line if isinstance(line, int) and 0 <= line < n_lines else None
+    ok = isinstance(line, int) and not isinstance(line, bool) and 0 <= line < n_lines
+    return line if ok else None

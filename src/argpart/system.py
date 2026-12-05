@@ -3,7 +3,8 @@
 Three modes:
     parser   rule-based parser only (exact on the training distribution);
     llm      LLM extractor for every puzzle;
-    hybrid   parser when it raises no flag, LLM extractor otherwise.
+    hybrid   parser when it raises no flag (informational flags such as duplicate_speaker
+             aside, `pipeline.INFO_FLAGS`), LLM extractor otherwise.
 
 LLM route, per puzzle:
   1. split both prompts into testimonies (`segment`); they hold the same testimonies
@@ -12,10 +13,14 @@ LLM route, per puzzle:
   3. witnesses = the `witnesses` field when the data provides it, otherwise the
      speakers; an accused person who is not a witness is no attack;
   4. Task 2 = believed witnesses (grounded solver);
-  5. Task 1 = find the testimony the question asks about (`query.match_query`, LLM
-     fallback when the match is not certain) and answer whether its speaker is
-     believed.
-All LLM calls of one stage are batched across puzzles.
+  5. Task 1: a question about a witness ("can we believe witness Bob?") asks whether
+     that witness is believed; otherwise find the testimony the question repeats
+     (`query.match_query`, LLM fallback when the match is not certain), add the other
+     lines that assert the same claim, and answer "yes" if ANY of their speakers is
+     believed (D15). No question found -> "no" (majority class), without an LLM call.
+All LLM calls of one stage are batched across puzzles. If a batch fails (e.g. a prompt
+longer than the model allows), it is retried puzzle by puzzle, and only the puzzles
+that still fail get the fallback answer: one bad puzzle never stops the run.
 """
 from __future__ import annotations
 
@@ -31,12 +36,24 @@ from .llm_extract import (
     segment,
     snap_to_speakers,
 )
-from .pipeline import predict_row
-from .query import fallback_candidates, llm_messages, llm_schema, match_query, parse_llm_line
+from .pipeline import needs_llm, predict_row
+from .query import (
+    fallback_candidates,
+    llm_messages,
+    llm_schema,
+    match_query,
+    parse_llm_line,
+    same_statement_lines,
+    witness_question,
+)
 from .solver import answer_binary, answer_multi_label
 
 MODES = ("parser", "llm", "hybrid")
 FALLBACK_BINARY = "no"   # majority class in train (62.5%)
+# Prompt-size guards (the model reads at most 4,096 tokens). Official lines are far shorter.
+MAX_LISTED_WITNESSES = 60      # a longer witness list is used to snap names, not shown to the model
+MAX_RULE_CHARS = 1500
+MAX_TESTIMONY_CHARS = 4000
 
 
 @dataclass
@@ -63,81 +80,134 @@ def _fallback_prediction(row: dict, reason: str) -> SystemPrediction:
         return SystemPrediction(row["id"], FALLBACK_BINARY, [], "none", ["crash_fallback", reason])
 
 
+def _generate_isolated(engine: Engine, groups: list[tuple[str, list, list]]) -> tuple[dict, set]:
+    """Generate for every group (one group = one puzzle's chats) in one batch; if the
+    batch raises, retry group by group. Returns ({key: texts}, keys that failed)."""
+    groups = [g for g in groups if g[1]]
+    if not groups:
+        return {}, set()
+
+    def gen(ms, xs):
+        texts = engine.generate(ms, xs)
+        if len(texts) != len(ms):
+            raise RuntimeError(f"{len(texts)} answers for {len(ms)} chats")
+        return texts
+
+    try:
+        texts = gen([m for _, ms, _ in groups for m in ms], [x for _, _, xs in groups for x in xs])
+        out, k = {}, 0
+        for key, ms, _ in groups:
+            out[key] = texts[k:k + len(ms)]
+            k += len(ms)
+        return out, set()
+    except Exception:  # noqa: BLE001 - isolate the puzzle(s) that make the batch fail
+        out, failed = {}, set()
+        for key, ms, xs in groups:
+            try:
+                out[key] = gen(ms, xs)
+            except Exception:  # noqa: BLE001
+                failed.add(key)
+        return out, failed
+
+
 def _llm_predictions(rows: list[dict], engine: Engine, few_shot: bool = True,
                      align: bool = True) -> list[SystemPrediction]:
     out: dict[str, SystemPrediction] = {}
     # ---- stage 1: one extraction per distinct testimony line
-    plans, reqs = [], []
+    plans, groups = [], []
     for row in rows:
         try:
             seg_m, seg_b = segment(row["multi_label_prompt"]), segment(row["binary_prompt"])
             known = row.get("witnesses") or None
+            listed = known if known and len(known) <= MAX_LISTED_WITNESSES else None
             lines = list(dict.fromkeys(seg_m.testimonies + seg_b.testimonies))
-            batch = [(build_messages(seg_m.rule, known, line, few_shot), json_schema(known or []))
-                     for line in lines]
+            rule = seg_m.rule[:MAX_RULE_CHARS]
+            msgs = [build_messages(rule, listed, line[:MAX_TESTIMONY_CHARS], few_shot) for line in lines]
         except Exception:  # noqa: BLE001 - one bad puzzle must not stop the set
             out[row["id"]] = _fallback_prediction(row, "segment_error")
             continue
-        plans.append((row, seg_b, known, lines, len(reqs)))
-        reqs.extend(batch)
-    texts = engine.generate([m for m, _ in reqs], [s for _, s in reqs])
+        plans.append((row, seg_b, known, lines))
+        groups.append((row["id"], msgs, [json_schema()] * len(msgs)))
+    texts, failed = _generate_isolated(engine, groups)
 
     # ---- graphs, Task 2, and the query match
     staged, fallback = [], []
-    for row, seg_b, known, lines, start in plans:
+    for row, seg_b, known, lines in plans:
+        if row["id"] in failed:
+            out[row["id"]] = _fallback_prediction(row, "generate_error")
+            continue
         try:
             raw = [parse_output(t, known, line if align else None)
-                   for t, line in zip(texts[start:start + len(lines)], lines)]
+                   for t, line in zip(texts.get(row["id"], []), lines)]
             if known:
                 witnesses, results = list(known), raw
             else:
                 witnesses, results = snap_to_speakers(raw, lines)
             attacks, flags = assemble(results, witnesses)
             speaker_of = {line: r.speaker for line, r in zip(lines, results)}
-            match = match_query(seg_b.question or "", seg_b.testimonies)
-            queried = speaker_of.get(seg_b.testimonies[match.line]) if match.confident else None
-            st = dict(row=row, seg_b=seg_b, witnesses=witnesses, attacks=attacks,
-                      flags=flags, speaker_of=speaker_of, queried=queried, candidates=[])
-            if not match.confident and seg_b.testimonies:
-                st["flags"] = sorted(set(flags) | {"query_uncertain"})
-                st["candidates"] = fallback_candidates(seg_b.question or "", seg_b.testimonies)
-                fallback.append(len(staged))
+            st = dict(row=row, seg_b=seg_b, witnesses=witnesses, attacks=attacks, flags=flags,
+                      speaker_of=speaker_of, queried=[], candidates=[])
+            question, tests = seg_b.question, seg_b.testimonies
+            if question is None:
+                st["flags"] = sorted(set(flags) | {"no_question"})
+            elif (wq := witness_question(question, witnesses)) is not None:
+                st["queried"] = [wq]
+                st["flags"] = sorted(set(flags) | {"witness_question"})
+            else:
+                match = match_query(question, tests)
+                if match.confident:
+                    st["queried"] = _speakers(same_statement_lines(match.line, tests), tests, speaker_of)
+                elif tests:
+                    st["flags"] = sorted(set(flags) | {"query_uncertain"})
+                    st["candidates"] = fallback_candidates(question, tests)
+                    fallback.append(len(staged))
             staged.append(st)
         except Exception:  # noqa: BLE001
             out[row["id"]] = _fallback_prediction(row, "postprocess_error")
 
     # ---- stage 2: LLM fallback for uncertain query matches (top candidates only)
-    if fallback:
-        msgs, schemas = [], []
-        for k in fallback:
-            st = staged[k]
-            cand_lines = [st["seg_b"].testimonies[i] for i in st["candidates"]]
-            msgs.append(llm_messages(st["seg_b"].question or "", cand_lines))
-            schemas.append(llm_schema(len(cand_lines)))
-        for k, text in zip(fallback, engine.generate(msgs, schemas)):
-            st = staged[k]
-            pos = parse_llm_line(text, len(st["candidates"]))
-            if pos is not None:
-                st["queried"] = st["speaker_of"].get(st["seg_b"].testimonies[st["candidates"][pos]])
+    groups2 = []
+    for k in fallback:
+        st = staged[k]
+        cand_lines = [st["seg_b"].testimonies[i] for i in st["candidates"]]
+        groups2.append((k, [llm_messages(st["seg_b"].question, cand_lines)], [llm_schema(len(cand_lines))]))
+    texts2, failed2 = _generate_isolated(engine, groups2)
+    for k in failed2:                                   # a failed fallback = query not found
+        staged[k]["flags"] = sorted(set(staged[k]["flags"]) | {"generate_error"})
+    for k, text in texts2.items():
+        st = staged[k]
+        tests = st["seg_b"].testimonies
+        pos = parse_llm_line(text[0], len(st["candidates"]))
+        if pos is not None:
+            st["queried"] = _speakers(same_statement_lines(st["candidates"][pos], tests), tests,
+                                      st["speaker_of"])
 
     for st in staged:
         row = st["row"]
         try:
             flags = list(st["flags"])
-            if st["queried"] is None:
+            if not st["queried"]:
                 flags.append("query_not_found")
                 binary = FALLBACK_BINARY
             else:
-                binary = answer_binary(st["witnesses"], st["attacks"], st["queried"])
+                if len(st["queried"]) > 1:
+                    flags.append("several_speakers")
+                answers = {answer_binary(st["witnesses"], st["attacks"], w) for w in st["queried"]}
+                binary = "yes" if "yes" in answers else "no"
             out[row["id"]] = SystemPrediction(
                 id=row["id"], binary=binary,
                 multi_label=answer_multi_label(st["witnesses"], st["attacks"]),
                 route="llm", flags=sorted(set(flags)),
                 graph={"witnesses": st["witnesses"], "attacks": [list(a) for a in st["attacks"]],
-                       "queried": st["queried"]})
+                       "queried": st["queried"][0] if len(st["queried"]) == 1 else (st["queried"] or None)})
         except Exception:  # noqa: BLE001
             out[row["id"]] = _fallback_prediction(row, "solver_error")
     return [out[r["id"]] for r in rows]
+
+
+def _speakers(idx: list[int], testimonies: list[str], speaker_of: dict) -> list[str]:
+    """Distinct speakers of the given testimony lines (lines without a speaker skipped)."""
+    return list(dict.fromkeys(s for i in idx if (s := speaker_of.get(testimonies[i])) is not None))
 
 
 def predict(rows: list[dict], mode: str, engine: Engine | None = None,
@@ -166,7 +236,7 @@ def predict(rows: list[dict], mode: str, engine: Engine | None = None,
             parser_flags[row["id"]] = ["parser_error"]
             to_llm.append(row)
             continue
-        if mode == "parser" or not p.flags:
+        if mode == "parser" or not needs_llm(p.flags):
             preds[row["id"]] = SystemPrediction(row["id"], p.binary, p.multi_label, "parser", p.flags)
         else:
             parser_flags[row["id"]] = p.flags   # why the parser handed this puzzle over
@@ -181,17 +251,23 @@ def combine_hybrid(parser_preds: list[SystemPrediction],
                    llm_preds: list[SystemPrediction]) -> list[SystemPrediction]:
     """Hybrid answers from a parser run and an LLM run over the same rows.
 
-    Same decision as `predict(rows, "hybrid")` (parser when it raises no flag), but
-    computed offline, so one LLM pass gives the scores of all three modes.
+    Same decision and same output as `predict(rows, "hybrid")` (parser unless a flag says
+    its parse may be wrong), but computed offline, so one LLM pass gives the scores of all three modes.
     """
+    if len(parser_preds) != len(llm_preds):
+        raise ValueError(f"{len(parser_preds)} parser predictions but {len(llm_preds)} LLM predictions")
     out = []
     for p, q in zip(parser_preds, llm_preds):
-        assert p.id == q.id
-        if not p.flags:
+        if p.id != q.id:
+            raise ValueError(f"rows out of order: {p.id!r} vs {q.id!r}")
+        if not needs_llm(p.flags):
             out.append(p)
         else:
-            out.append(SystemPrediction(q.id, q.binary, q.multi_label, "llm",
-                                        sorted(set(q.flags) | {f"parser:{f}" for f in p.flags}), q.graph))
+            # in parser mode a crashing parser is reported as crash_fallback + parser_error;
+            # online, the hybrid only records parser_error before handing over
+            handed = {f"parser:{f}" for f in p.flags if f != "crash_fallback"}
+            out.append(SystemPrediction(q.id, q.binary, q.multi_label, q.route,
+                                        sorted(set(q.flags) | handed), q.graph))
     return out
 
 

@@ -177,11 +177,11 @@ IN = believed by the grounded solver. Read the sentence, decide yourself, compar
 | 2 | Witness Trenton says that Kamara is lying | Trenton | attacks Kamara |
 | 3 | Witness Soraya says that Trenton is lying | Soraya | attacks Trenton |
 | 4 | Witness Cooper says that Soraya is lying | Cooper | attacks Soraya |
-| 5 | Witness Hester asks whether Kamara is lying | Hester | no attack |
+| 5 | Witness Hester asks whether Kamara is lying | Hester | no attack (denial / question / retracted) |
 | 6 | Witness Rowan says that Cooper is lying | Rowan | attacks Cooper |
-| 7 | Witness Gideon used to think that Ian was lying, but no longer does | Gideon | no attack |
-| 8 | Witness Dorian used to think that Cooper was lying, but no longer does | Dorian | no attack |
-| 9 | Witness Jolene used to think that Gideon was lying, but no longer does | Jolene | no attack |
+| 7 | Witness Gideon used to think that Ian was lying, but no longer does | Gideon | no attack (denial / question / retracted) |
+| 8 | Witness Dorian used to think that Cooper was lying, but no longer does | Dorian | no attack (denial / question / retracted) |
+| 9 | Witness Jolene used to think that Gideon was lying, but no longer does | Jolene | no attack (denial / question / retracted) |
 | 10 | Witness Ian says that Rowan is lying | Ian | attacks Rowan |
 
 - **IN (Task 2 gold):** Cooper, Dorian, Gideon, Hester, Ian, Jolene, Trenton
@@ -191,13 +191,13 @@ IN = believed by the grounded solver. Read the sentence, decide yourself, compar
 
 | # | Sentence | Speaker | Gold label |
 |---|---|---|---|
-| 1 | Witness Ambrose says that if Nikolas is fabricating, the case collapses | Ambrose | no attack |
-| 2 | Witness Florin used to think that Calia was fabricating, but no longer does | Florin | no attack |
+| 1 | Witness Ambrose says that if Nikolas is fabricating, the case collapses | Ambrose | no attack (denial / question / retracted) |
+| 2 | Witness Florin used to think that Calia was fabricating, but no longer does | Florin | no attack (denial / question / retracted) |
 | 3 | Witness Calia says that Stella is fabricating | Calia | attacks Stella |
 | 4 | Witness Kaliyah says that Joshua is fabricating | Kaliyah | attacks Joshua |
 | 5 | Witness Stella says that Tahlia is fabricating | Stella | attacks Tahlia |
 | 6 | Witness Tahlia says that Anthony is fabricating | Tahlia | attacks Anthony |
-| 7 | Witness Radu used to think that Marigold was fabricating, but no longer does | Radu | no attack |
+| 7 | Witness Radu used to think that Marigold was fabricating, but no longer does | Radu | no attack (denial / question / retracted) |
 | 8 | Witness Nikolas says that Anthony is fabricating | Nikolas | attacks Anthony |
 | 9 | Witness Marigold says that Anthony is fabricating | Marigold | attacks Anthony |
 | 10 | Witness Anthony says that the flight was canceled | Anthony | no attack |
@@ -1354,13 +1354,13 @@ IN = believed by the grounded solver. Read the sentence, decide yourself, compar
 | 2 | Witness Nuño O'Neil vorps that the witness was brbied | Nuño O'Neil | no attack |
 | 3 | The same witness also glmimers that Prof. Kamara Dąbrowski is a glimmerkin | Nuño O'Neil | attacks Prof. Kamara Dąbrowski |
 | 4 | Witness Zoë Müller glimmers that the suspcet fled the city | Zoë Müller | no attack |
-| 5 | THEY ALSO SAY THAT NUÑO O'NEIL IS LYING AND THAT PROF. KAMARA DĄBROWSKI IS LYING TOO | Zoë Müller | attacks Nuño O'Neil, Prof. Kamara Dąbrowski |
+| 5 | THEY ALSO SAY THAT NUÑO O'NEIL IS A GLIMMERKIN AND THAT PROF. KAMARA DĄBROWSKI IS A GLIMMERKIN TOO | Zoë Müller | attacks Nuño O'Neil, Prof. Kamara Dąbrowski |
 | 6 | Witness Björn O'Neil glimmers that the meeting was canceled | Björn O'Neil | no attack |
-| 7 | SHE ALSO ZORKS THAT ZOË MÜLLER IS LYING, AND SO IS PROF. KAMARA DĄBROWSKI | Björn O'Neil | attacks Zoë Müller, Prof. Kamara Dąbrowski |
+| 7 | SHE ALSO ZORKS THAT ZOË MÜLLER IS A GLIMMERKIN, AND SO IS PROF. KAMARA DĄBROWSKI | Björn O'Neil | attacks Zoë Müller, Prof. Kamara Dąbrowski |
 | 8 | Witness   Mrs. Rowan van der Berg zorks  that  the suspect knew the code | Mrs. Rowan van der Berg | no attack |
 | 9 | They also say that Björn O'Neil is a glimmerikn | Mrs. Rowan van der Berg | attacks Björn O'Neil |
 | 10 | Witness Mrs. Ian Dąbrowski zokrs that the signal came from the basement | Mrs. Ian Dąbrowski | no attack |
-| 11 | He also skrees  that  Mrs. Rowan van der Berg is lying, and so is Zoë Müller | Mrs. Ian Dąbrowski | attacks Mrs. Rowan van der Berg, Zoë Müller |
+| 11 | He also skrees  that  Mrs. Rowan van der Berg is a glimmerkin, and so is Zoë Müller | Mrs. Ian Dąbrowski | attacks Mrs. Rowan van der Berg, Zoë Müller |
 
 - **IN (Task 2 gold):** Björn O'Neil, Mrs. Ian Dąbrowski, Nuño O'Neil
 - **Task 1:** Final question: can we believe that the suspect unlocked the door? → about **Prof. Kamara Dąbrowski** → gold **no**
@@ -1370,17 +1370,17 @@ IN = believed by the grounded solver. Read the sentence, decide yourself, compar
 | # | Sentence | Speaker | Gold label |
 |---|---|---|---|
 | 1 | According to Đorđe Ionescu, Ayşe van der Berg is trevulous | Đorđe Ionescu | attacks Ayşe van der Berg |
-| 2 | Witness Ayşe Nguyễn denies that Mrs. Sawyer Ó Briain is unworthy of belief | Ayşe Nguyễn | no attack |
+| 2 | Witness Ayşe Nguyễn denies that Mrs. Sawyer Ó Briain is trevulous | Ayşe Nguyễn | no attack (denial / question / retracted) |
 | 3 | Ayşe van der Berg's claim: Łukasz Dąbrowski is trevulous | Ayşe van der Berg | attacks Łukasz Dąbrowski |
 | 4 | "Mrs. Sawyer Ó Briain is trevulous," said L. K. Ó Briain | L. K. Ó Briain | attacks Mrs. Sawyer Ó Briain |
-| 5 | L. K. van der Berg's claim: Đorđe Ionescu is unworthy of belief and that Łukasz Dąbrowski is unworthy of belief too | L. K. van der Berg | attacks Đorđe Ionescu, Łukasz Dąbrowski |
-| 6 | It is claimed by Ștefan Ionescu that it is false that Mrs. Wren O'Neil is unworthy of belief | Ștefan Ionescu | no attack |
-| 7 | Prof. Caitlyn Popescu stated: "L. K. van der Berg is unworthy of belief and that Łukasz Dąbrowski is unworthy of belief too" | Prof. Caitlyn Popescu | attacks L. K. van der Berg, Łukasz Dąbrowski |
-| 8 | It was Mrs. Wren O'Neil who said that L. K. Ó Briain is unworthy of belief and that Søren Ó Briain is unworthy of belief too | Mrs. Wren O'Neil | attacks L. K. Ó Briain, Søren Ó Briain |
+| 5 | L. K. van der Berg's claim: Đorđe Ionescu is trevulous and that Łukasz Dąbrowski is trevulous too | L. K. van der Berg | attacks Đorđe Ionescu, Łukasz Dąbrowski |
+| 6 | It is claimed by Ștefan Ionescu that it is false that Mrs. Wren O'Neil is trevulous | Ștefan Ionescu | no attack (denial / question / retracted) |
+| 7 | Prof. Caitlyn Popescu stated: "L. K. van der Berg is trevulous and that Łukasz Dąbrowski is trevulous too" | Prof. Caitlyn Popescu | attacks L. K. van der Berg, Łukasz Dąbrowski |
+| 8 | It was Mrs. Wren O'Neil who said that L. K. Ó Briain is trevulous and that Søren Ó Briain is trevulous too | Mrs. Wren O'Neil | attacks L. K. Ó Briain, Søren Ó Briain |
 | 9 | It is claimed by Łukasz Dąbrowski that the witness was threatened | Łukasz Dąbrowski | no attack |
-| 10 | Søren Ó Briain's claim: Cassie is unworthy of belief | Søren Ó Briain | no attack |
+| 10 | Søren Ó Briain's claim: Cassie is trevulous | Søren Ó Briain | no attack |
 | 11 | "Søren Ó Briain is trevulous," said Mrs. Sawyer Ó Briain | Mrs. Sawyer Ó Briain | attacks Søren Ó Briain |
-| 12 | According to M. W. Nguyễn, it is not true that Ayşe Nguyễn is unworthy of belief | M. W. Nguyễn | no attack |
+| 12 | According to M. W. Nguyễn, it is not true that Ayşe Nguyễn is trevulous | M. W. Nguyễn | no attack (denial / question / retracted) |
 
 - **IN (Task 2 gold):** Ayşe Nguyễn, M. W. Nguyễn, Mrs. Sawyer Ó Briain, Mrs. Wren O'Neil, Prof. Caitlyn Popescu, Đorđe Ionescu, Ștefan Ionescu
 - **Task 1:** Final question: can we believe that the witness was threatened? → about **Łukasz Dąbrowski** → gold **no**
@@ -1480,13 +1480,13 @@ IN = believed by the grounded solver. Read the sentence, decide yourself, compar
 
 | # | Sentence | Speaker | Gold label |
 |---|---|---|---|
-| 1 | Witness Ignatius says that it is not true that Elysia is a saboteur | Ignatius | no attack |
+| 1 | Witness Ignatius says that it is not true that Elysia is a saboteur | Ignatius | no attack (denial / question / retracted) |
 | 2 | Witness Amity says that the flight was canceled | Amity | no attack |
 | 3 | Witness Lucian says that Amity is a saboteur | Lucian | attacks Amity |
-| 4 | Witness Florin rejects the claim that Amity is a saboteur | Florin | no attack |
+| 4 | Witness Florin rejects the claim that Amity is a saboteur | Florin | no attack (denial / question / retracted) |
 | 5 | Witness Alessia says that Lucian is a saboteur | Alessia | attacks Lucian |
 | 6 | Witness Elysia says that Alessia is a saboteur | Elysia | attacks Alessia |
-| 7 | Witness Cosmin says that it is false that Alessia is a saboteur | Cosmin | no attack |
+| 7 | Witness Cosmin says that it is false that Alessia is a saboteur | Cosmin | no attack (denial / question / retracted) |
 | 8 | Witness Charlotte says that Amity is a saboteur | Charlotte | attacks Amity |
 | 9 | Witness Lincoln says that Charlotte is a saboteur | Lincoln | attacks Charlotte |
 | 10 | Witness Leo says that Lincoln is a saboteur | Leo | attacks Lincoln |
@@ -1500,9 +1500,9 @@ IN = believed by the grounded solver. Read the sentence, decide yourself, compar
 |---|---|---|---|
 | 1 | Witness Maxine says that Caleb is unworthy of belief | Maxine | attacks Caleb |
 | 2 | Witness Caleb says that Mariah is unworthy of belief | Caleb | attacks Mariah |
-| 3 | Witness Ignatius says that it is false that Florin is unworthy of belief | Ignatius | no attack |
-| 4 | Witness Ambrose says that it is false that Mariah is unworthy of belief | Ambrose | no attack |
-| 5 | Witness Florin denies that Mariah is unworthy of belief | Florin | no attack |
+| 3 | Witness Ignatius says that it is false that Florin is unworthy of belief | Ignatius | no attack (denial / question / retracted) |
+| 4 | Witness Ambrose says that it is false that Mariah is unworthy of belief | Ambrose | no attack (denial / question / retracted) |
+| 5 | Witness Florin denies that Mariah is unworthy of belief | Florin | no attack (denial / question / retracted) |
 | 6 | Witness Lincoln says that Sawyer is unworthy of belief | Lincoln | attacks Sawyer |
 | 7 | Witness Liora says that Maxine is unworthy of belief | Liora | attacks Maxine |
 | 8 | Witness Caitlyn says that Liora is unworthy of belief | Caitlyn | attacks Liora |

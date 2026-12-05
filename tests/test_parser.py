@@ -82,3 +82,46 @@ def test_metadata_chain_and_star():
     assert chain["shape"] == "chain" and chain["query_depth"] == 2
     star = graph_metadata(["A", "B", "C", "D"], [("B", "A"), ("C", "A"), ("D", "C")], "A")
     assert star["shape"] == "star" and star["query_depth"] == 2 and star["query_in_degree"] == 2
+
+
+def test_a_witness_who_testifies_twice_is_parsed_line_by_line_and_flagged():
+    lines = ["Witness Ann says that Bo is a spy", "Witness Bo says that the door is locked",
+             "Witness Ann says that Cy is a spy", "Witness Cy says that the sky is blue",
+             "Witness Ann says that Bo is a spy"]
+    b, m = make(lines, q="the door is locked")
+    pz = parse_prompt(b)
+    assert pz.witnesses == ["Ann", "Bo", "Cy"] and pz.duplicate_speakers == ["Ann"]
+    assert pz.attacks == [("Ann", "Bo"), ("Ann", "Cy")]            # every line counts, no duplicates
+    assert pz.statements["Ann"] == "Bo is a spy" and len(pz.testimonies) == 5
+    assert "duplicate_speaker" in predict_row({"id": "x", "binary_prompt": b, "multi_label_prompt": m}).flags
+
+
+def test_a_question_before_the_facts_does_not_end_them():
+    lines = ["Witness Ann says that Bo is a spy", "Witness Bo says that the door is locked"]
+    b = ("Final question: can we believe that the door is locked?\n\n"
+         + HEADER.format(phrase="a spy") + "\n".join(lines) + "\n")
+    pz = parse_prompt(b)
+    assert pz.witnesses == ["Ann", "Bo"] and pz.attacks == [("Ann", "Bo")] and pz.queried == ["Bo"]
+
+
+def test_query_matching_falls_back_to_case_insensitive_and_keeps_every_speaker():
+    lines = ["Witness Ann says that the Door is locked", "Witness Bo says that the door is locked",
+             "Witness Cy says that the door is locked"]
+    assert parse_prompt(make(lines, q="the door is locked")[0]).queried == ["Bo", "Cy"]
+    assert parse_prompt(make(lines[:1], q="the door is locked")[0]).queried == ["Ann"]
+
+
+def test_no_witness_line_is_flagged():
+    b, m = make(["Ann claims that Bo lied"], q="Bo lied")
+    p = predict_row({"id": "x", "binary_prompt": b, "multi_label_prompt": m})
+    assert "no_witnesses" in p.flags and p.multi_label == []
+
+
+def test_metadata_multi_target_dedup_and_missing_query():
+    from argpart.metadata import QUERY_KEYS
+    m = graph_metadata(["A", "B", "C"], [("B", "A"), ("B", "C")], "A")
+    assert m["shape"] == "multi_target" and m["max_out_degree"] == 2
+    m = graph_metadata(["A", "B", "C"], [("B", "A"), ("B", "A")], "A")
+    assert m["n_attacks"] == 1 and m["shape"] == "chain" and m["n_outside_query_component"] == 1
+    m = graph_metadata(["A", "B"], [("B", "A")], None)
+    assert all(k in m and m[k] is None for k in QUERY_KEYS)

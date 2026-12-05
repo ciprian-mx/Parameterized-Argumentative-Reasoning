@@ -5,18 +5,22 @@ Each mutation imitates a generator bug that could slip into the gold. The audit
 blind spot. Graph mutations recompute the answers from the (wrong) graph, as a buggy
 generator would, so only the text-vs-graph checks can catch them.
 
-    python scripts/mutation_test_audit.py            # every stress puzzle, every mutation
+    python scripts/mutation_test_audit.py                    # every stress puzzle, every mutation
+    python scripts/mutation_test_audit.py --dir data/synth   # the synthetic suite
+
+Prints "ALL CAUGHT" and exits with 0 only if every injected bug was reported.
 """
 import argparse
 import copy
 import json
 import random
 import re
+import sys
 from collections import Counter
 from pathlib import Path
 
 from argpart import PROJECT_ROOT
-from argpart.audit import NON_ATTACK, PRONOUN_START, audit_row, mentions
+from argpart.audit import CONTENT_ATTACK, NON_ATTACK, PRONOUN_START, _edit_distance, audit_row, mentions
 from argpart.solver import answer_multi_label, believed
 
 
@@ -43,12 +47,75 @@ def replace_sentence(r, old, new):
 
 
 def m_drop_edge(r, rng):
-    edges = [a for a in r["gold"]["attacks"] if a[0] != a[1]]
+    edges = r["gold"]["attacks"]          # self-attacks included
     if not edges:
         return False
     r["gold"]["attacks"].remove(rng.choice(edges))
     regold(r)
     return True
+
+
+def m_drop_self_attack(r, rng):
+    """A generator that forgets the self-attack of "Witness S says that S is lying"."""
+    selfs = [a for a in r["gold"]["attacks"] if a[0] == a[1]]
+    if not selfs:
+        return False
+    r["gold"]["attacks"].remove(rng.choice(selfs))
+    regold(r)
+    return True
+
+
+def m_wrong_question(r, rng):
+    """The question asks about something else than the gold statement / witness."""
+    g = r["gold"]
+    lines = r["binary_prompt"].split("\n")
+    k = next((i for i, ln in enumerate(lines) if ln.startswith("Final question")), None)
+    if k is None:
+        return False
+    if g.get("query_witness"):
+        others = [w for w in g["witnesses"] if w.lower() not in g["query_witness"].lower()
+                  and g["query_witness"].lower() not in w.lower()]
+        new = re.sub(re.escape(g["query_witness"]), others[0] if others else "Nobody", lines[k], flags=re.I)
+    elif "stmt" in g:
+        new = re.sub(re.escape(g["stmt"]), "pigs can fly", lines[k], flags=re.I)
+    else:
+        return False
+    if new == lines[k]:
+        return False
+    lines[k] = new
+    r["binary_prompt"] = "\n".join(lines)
+    return True
+
+
+ENGLISH_PHRASES = ["not credible", "a fraud", "unreliable", "a spy"]
+
+
+def m_english_phrase(r, rng):
+    """The bug found by the external audit (Dec 4): an attack sentence keeps an English
+    phrase after the rule switched to an invented one, and the gold still counts it."""
+    p, g = phrase_of(r), r["gold"]
+    alt = rng.choice([e for e in ENGLISH_PHRASES if e not in p and p not in e])
+    for a, t in rng.sample(g["attacks"], len(g["attacks"])):
+        for s, u in g["utterances"]:
+            if s == a and mentions(t, u) and p in u and not NON_ATTACK.search(u) and not CONTENT_ATTACK.search(u):
+                replace_sentence(r, u, _replace_phrase(u, p, alt))
+                return True
+    return False
+
+
+def _replace_phrase(u: str, p: str, alt: str) -> str:
+    """Every use of the phrase in the sentence, typos included (noise axes)."""
+    words, k, i, out = u.split(" "), len(p.split()), 0, []
+    while i < len(words):
+        win = " ".join(words[i:i + k])
+        core = win.rstrip(".,;:!?\"'")
+        if _edit_distance(core.lower(), p.lower()) <= 2:
+            out.append(alt + win[len(core):])
+            i += k
+        else:
+            out.append(words[i])
+            i += 1
+    return " ".join(out)
 
 
 def m_add_edge(r, rng):
@@ -187,7 +254,9 @@ def m_misordered_render(r, rng):
 MUTATIONS = {"drop_edge": m_drop_edge, "add_edge": m_add_edge, "attack_to_denial": m_attack_to_denial,
              "denial_to_attack": m_denial_to_attack, "swap_target": m_swap_target,
              "wrong_answer": m_wrong_answer, "drop_rendered": m_drop_rendered, "wrong_speaker": m_wrong_speaker,
-             "detach_pronoun": m_detach_pronoun, "misordered_render": m_misordered_render}
+             "detach_pronoun": m_detach_pronoun, "misordered_render": m_misordered_render,
+             "drop_self_attack": m_drop_self_attack, "wrong_question": m_wrong_question,
+             "english_phrase": m_english_phrase}
 
 
 def run(rows: list[dict], seed: int = 0) -> dict:
@@ -214,9 +283,13 @@ def main():
             for line in open(f, encoding="utf-8")]
     res = run(rows)
     print(f"{'mutation':18s} {'applied':>8s} {'caught':>8s}  rate")
+    missed = 0
     for k, c in res.items():
-        rate = c["caught"] / c["applied"] if c["applied"] else float("nan")
-        print(f"{k:18s} {c['applied']:8d} {c['caught']:8d}  {rate:.3f}")
+        rate = f"{c['caught'] / c['applied']:.3f}" if c["applied"] else "n/a (never applicable)"
+        print(f"{k:18s} {c['applied']:8d} {c['caught']:8d}  {rate}")
+        missed += c["applied"] - c["caught"]
+    print("ALL CAUGHT" if missed == 0 else f"MISSED {missed} injected bugs")
+    sys.exit(1 if missed else 0)
 
 
 if __name__ == "__main__":

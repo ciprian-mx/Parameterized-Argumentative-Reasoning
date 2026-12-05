@@ -21,6 +21,7 @@ import statistics
 from pathlib import Path
 
 from argpart import PROJECT_ROOT
+from argpart.evaluate import LABELS, _norm_label, _norm_names, load_jsonl
 from argpart.stress import AXES
 from argpart.synth import query_depth
 
@@ -28,7 +29,7 @@ PROJECT = PROJECT_ROOT
 
 
 def load(path: Path) -> list[dict]:
-    return [json.loads(line) for line in open(path, encoding="utf-8")]
+    return load_jsonl(path)     # skips blank lines, closes the file
 
 
 def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
@@ -42,13 +43,17 @@ def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
 
 
 def macro_f1(gold: list[str], pred: list[str]) -> float:
+    """Same as `evaluate.task1_scores` (sklearn, zero_division=0): a class with no gold and
+    no predicted item scores 0; an invalid or missing answer is wrong. Re-implemented
+    because the bootstrap calls it thousands of times."""
+    g, p = [_norm_label(x) for x in gold], [_norm_label(x) for x in pred]
     f1s = []
-    for c in ("yes", "no"):
-        tp = sum(g == c and p == c for g, p in zip(gold, pred))
-        fp = sum(g != c and p == c for g, p in zip(gold, pred))
-        fn = sum(g == c and p != c for g, p in zip(gold, pred))
-        f1s.append(2 * tp / (2 * tp + fp + fn) if tp + fp + fn else 1.0)
-    return sum(f1s) / 2
+    for c in LABELS:
+        tp = sum(a == c and b == c for a, b in zip(g, p))
+        fp = sum(a != c and b == c for a, b in zip(g, p))
+        fn = sum(a == c and b != c for a, b in zip(g, p))
+        f1s.append(2 * tp / (2 * tp + fp + fn) if tp + fp + fn else 0.0)
+    return sum(f1s) / len(LABELS)
 
 
 def bootstrap_f1(gold, pred, n_boot: int = 1000) -> tuple[float, float]:
@@ -66,8 +71,8 @@ def mcnemar(b: int, c: int) -> float:
     return min(1.0, 2 * sum(math.comb(n, i) for i in range(min(b, c) + 1)) / 2 ** n)
 
 
-def names(xs) -> set[str]:
-    return {str(x).strip().lower() for x in xs}
+def names(xs) -> set[str] | None:
+    return _norm_names(xs)     # None = missing or invalid answer
 
 
 def results(run: Path, set_name: str, gold_path: Path, mode: str) -> dict | None:
@@ -80,17 +85,19 @@ def results(run: Path, set_name: str, gold_path: Path, mode: str) -> dict | None
     details = {d["id"]: d for d in load(det_path)} if det_path.exists() else {}
     per = {}
     for i, g in gold.items():
-        p = preds.get(i, {"binary": None, "multi_label": []})
+        p = preds.get(i, {})          # a missing prediction is wrong on both tasks
         gr = (details.get(i) or {}).get("graph")
         exact = None
         if gr is not None:
             exact = (names(gr["witnesses"]) == names(g["gold"]["witnesses"]) and
                      {(a.lower(), t.lower()) for a, t in gr["attacks"]} ==
                      {(a.lower(), t.lower()) for a, t in g["gold"]["attacks"]})
-        per[i] = {"t1": p["binary"] == g["binary"], "t2": names(p["multi_label"]) == names(g["multi_label"]),
-                  "exact": exact, "gold_bin": g["binary"], "pred_bin": p["binary"]}
+        pred_names = names(p.get("multi_label"))
+        per[i] = {"t1": _norm_label(p.get("binary")) == _norm_label(g["binary"]),
+                  "t2": pred_names is not None and pred_names == names(g["multi_label"]),
+                  "exact": exact, "gold_bin": g["binary"], "pred_bin": p.get("binary")}
     ids = list(per)
-    gb, pb = [per[i]["gold_bin"] for i in ids], [str(per[i]["pred_bin"]) for i in ids]
+    gb, pb = [per[i]["gold_bin"] for i in ids], [per[i]["pred_bin"] for i in ids]
     k2 = sum(per[i]["t2"] for i in ids)
     ex = [per[i]["exact"] for i in ids if per[i]["exact"] is not None]
     return {"n": len(ids), "per": per, "t1": macro_f1(gb, pb), "t1_ci": bootstrap_f1(gb, pb),
@@ -121,8 +128,10 @@ def verdict(a: dict | None, b: dict | None, thr: float) -> str:
         return "robust"
     if not pa and not pb:
         return "**weakness (both suites)**"
-    overlap = a["t2_ci"][0] <= b["t2_ci"][1] and b["t2_ci"][0] <= a["t2_ci"][1]
-    return "borderline: read the failures" if overlap else "**suites disagree: read the failures**"
+    def overlap(x, y):
+        return x[0] <= y[1] and y[0] <= x[1]
+    both = overlap(a["t1_ci"], b["t1_ci"]) and overlap(a["t2_ci"], b["t2_ci"])
+    return "borderline: read the failures" if both else "**suites disagree: read the failures**"
 
 
 def main():

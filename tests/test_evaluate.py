@@ -63,3 +63,18 @@ def test_unknown_or_duplicate_ids_rejected():
 def test_empty_list_is_valid_answer():
     s = task2_scores([[]], [[]])
     assert s["strict_accuracy"] == 1.0 and s["item_f1"] == 1.0
+
+
+def test_missing_or_invalid_prediction_is_wrong_even_for_an_empty_gold_list():
+    s = task2_scores([[], [], [], []], [None, "garbage", [1], []])
+    assert s["strict_accuracy"] == 0.25 and s["item_f1"] == 0.25
+
+
+def test_odd_ids_and_empty_inputs_do_not_crash():
+    gold = [{"id": "a", "binary": "no", "multi_label": []}]
+    with pytest.raises(SubmissionError):
+        evaluate(gold, [{"id": ["a"], "binary": "no"}])        # unhashable id
+    with pytest.raises(SubmissionError):
+        evaluate(gold, [{"binary": "no"}])                     # no id
+    assert task1_scores([], []) == {"macro_f1": 0.0, "accuracy": 0.0}
+    assert task2_scores([], [])["strict_accuracy"] == 0.0

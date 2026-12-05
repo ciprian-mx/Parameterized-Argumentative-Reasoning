@@ -124,6 +124,12 @@ EXTRA_NAMES = ["Ambrose", "Beatrix", "Cosmin", "Dorian", "Esme", "Florin", "Gide
                "Yolanda", "Zeno", "Anouk", "Bartholomew", "Cassius", "Delphine", "Evander", "Fenella"]
 
 
+def _names_in_facts(case: Case) -> set[str]:
+    """Capitalized words of the facts ("Cassius is a fraud", a distractor about a non-witness):
+    a new witness with that name would turn the distractor into a real attack."""
+    return {t for f in case.facts.values() for t in re.findall(r"[A-Z][\w'-]*", f)}
+
+
 def _fresh_names(rng: random.Random, n: int, taken: set[str]) -> list[str]:
     pool = [x for x in EXTRA_NAMES if x not in taken]
     out = rng.sample(pool, n)
@@ -156,7 +162,7 @@ def axis_verbs(case: Case, rng: random.Random) -> dict:
 def axis_synonyms(case: Case, rng: random.Random) -> dict:
     syn = {w: rng.choice(LYING_SYNONYMS) for w in case.witnesses}
     c = Case(list(case.witnesses), case.attacks, dict(case.facts), case.queried, "lying")
-    taken = set(c.witnesses)
+    taken = set(c.witnesses) | _names_in_facts(case)
     for d in _fresh_names(rng, rng.randint(3, 6), taken):
         c.extra_lines[d] = (f"Witness {d} says that " + rng.choice(DENIALS).format(t=rng.choice(case.witnesses)), None)
         c.witnesses.insert(rng.randrange(len(c.witnesses) + 1), d)
@@ -189,7 +195,7 @@ def axis_names(case: Case, rng: random.Random) -> dict:
 
 def axis_mentions(case: Case, rng: random.Random) -> dict:
     c = Case(list(case.witnesses), case.attacks, dict(case.facts), case.queried, case.phrase)
-    taken = set(c.witnesses)
+    taken = set(c.witnesses) | _names_in_facts(case)
     for d in _fresh_names(rng, rng.randint(3, 6), taken):
         c.extra_lines[d] = (f"Witness {d} says that " + rng.choice(MENTIONS).format(t=rng.choice(case.witnesses)), None)
         c.witnesses.insert(rng.randrange(len(c.witnesses) + 1), d)

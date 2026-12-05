@@ -34,7 +34,7 @@ def write_mode(out_dir: Path, rows: list[dict], preds, meta: dict) -> dict | Non
     with open(out_dir / "details.jsonl", "w", encoding="utf-8") as f:
         f.writelines(json.dumps({"id": p.id, "route": p.route, "flags": p.flags, "graph": p.graph},
                                ensure_ascii=False) + "\n" for p in preds)
-    if "binary" not in rows[0]:
+    if not rows or "binary" not in rows[0]:
         return None
     scores = {**meta, "n": len(rows),
               "routes": dict(Counter(p.route for p in preds)),
@@ -61,12 +61,15 @@ def main():
 
     engine, meta = None, {"mode": args.mode, "few_shot": not args.no_few_shot, "align": not args.no_align}
     if args.mode != "parser":
-        from argpart.engine import CachedEngine, VLLMEngine, param_count
+        from argpart.engine import CachedEngine, VLLMEngine, cache_model_id, param_count
         t0 = time.time()
         vllm_engine = VLLMEngine(args.model, max_num_seqs=args.max_num_seqs)
         engine = vllm_engine
         if args.cache:
-            engine = CachedEngine(vllm_engine, args.cache, f"{args.model}|vllm={vllm_engine.vllm_version}")
+            engine = CachedEngine(vllm_engine, args.cache,
+                                  cache_model_id(args.model, vllm_engine.vllm_version,
+                                                 vllm_engine.max_tokens, vllm_engine.seed),
+                                  verbose=True)
         meta |= {"model": args.model, "total_params": param_count(args.model),
                  "vllm": vllm_engine.vllm_version, "cache": args.cache or None,
                  "load_args": {k: str(v) for k, v in vllm_engine.load_args.items()},
@@ -75,8 +78,12 @@ def main():
     summary = []
     for item in args.data:
         name, path = item.split("=", 1) if "=" in item else (Path(item).stem, item)
-        rows = load_dev(path) if path.endswith("splits/dev.jsonl") else load_jsonl(path)
+        rows = load_dev(path) if Path(path).as_posix().endswith("splits/dev.jsonl") else load_jsonl(path)
         rows = rows[: args.n] if args.n else rows
+        if not rows:
+            print(f"{name}: no puzzles, skipped", flush=True)
+            continue
+        print(f"{name}: {len(rows)} puzzles ...", flush=True)
         modes = ("parser", "llm", "hybrid") if args.mode == "all" else (args.mode,)
         preds = {}
         t0 = time.time()
@@ -91,12 +98,13 @@ def main():
         seconds = round(time.time() - t0, 1)
         for mode in modes:
             s = write_mode(Path(args.out) / name / mode, rows, preds[mode],
-                           {**meta, "set": name, "data": path, "seconds_all_modes": seconds})
+                           {**meta, "mode": mode, "run_mode": args.mode, "set": name, "data": path,
+                            "seconds_all_modes": seconds})
             if s:
                 sc = s["scores"]
                 summary.append(f"{name:10s} {mode:7s} T1 macro-F1 {sc['task1']['macro_f1']:.3f}  "
                                f"T2 strict {sc['task2']['strict_accuracy']:.3f}  routes {s['routes']}")
-                print(summary[-1])
+                print(summary[-1], flush=True)
     print("\n".join(summary))
 
 

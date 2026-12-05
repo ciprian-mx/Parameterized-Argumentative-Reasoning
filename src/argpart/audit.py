@@ -4,9 +4,12 @@
    function F(S) = {a | every attacker of a is attacked by S}, iterated from the empty
    set (Dung 1995) — a different algorithm from `solver.py`.
 2. Text vs graph: every gold attack (a, t) has a sentence by a naming t that is not a
-   non-attack form; every sentence naming another witness without being a gold attack
-   is a known non-attack form (denial, question, conditional, retracted belief); every
-   witness speaks; every speaker is named in its sentence (or it starts with a pronoun).
+   non-attack form, and that sentence uses the rule's attack phrase (or a typo of it, or
+   says the witness lied); every sentence naming another witness — or its own speaker
+   twice — without being a gold attack is a known non-attack form (denial, question,
+   conditional, retracted belief); every witness speaks and every speaker is a witness;
+   every speaker is named in its sentence (or it starts with a pronoun); the question
+   asks about the gold statement (or the gold witness).
 3. Synthetic suite only: the graph written by the units equals the gold graph, and
    Steging's closed form agrees with the solver.
 4. Rendering: both prompts show every sentence, in the recorded display order, and a
@@ -16,16 +19,29 @@
 import re
 from collections import Counter
 
-NON_ATTACK = re.compile(r"denies that|not true that|false that|rejects the claim|asks whether|\bif\b|"
-                        r"used to think|wonders whether|would be surprised|"
-                        # wordings of the synthetic suite (synth.py: DENIALS, DECOYS)
-                        r"disputes that|\bis wrong\b|a mistake to think|doubts that|\bwhether\b|, were\b|"
-                        r"once believed|not anymore", re.I)
+# The non-attack wordings of the generators, phrase by phrase (a bare "if" or "whether"
+# anywhere would also excuse a real attack that happens to contain the word).
+NON_ATTACK = re.compile(
+    # stress.py: DENIALS, DECOYS
+    r"denies that|not true that|false that|rejects the claim|asks whether|used to think|"
+    # a conditional clause, also after a rewrite: "that if ...", "According to X, if ...",
+    # "X's claim: if ...", '"If ...'
+    r"(?:\bthat|[,:\"]|^)\s*if\b|"
+    r"wonders whether|would be surprised if|"
+    # synth.py: DENIALS, DECOYS
+    r"disputes that|accusation that .+ is wrong|a mistake to think|doubts that|asks the court whether|"
+    r"unsure whether|, were\b|once believed|not anymore", re.I)
+# "X lied", "X's testimony is false", "nothing X said is true": an attack on the testimony
+# itself (D15), which needs no attack phrase.
+CONTENT_ATTACK = re.compile(r"\blie\b|\blied\b|\blying\b|\bliar\b|\bfalse\b|\buntrue\b|\btruth\b|made up|"
+                            r"fabricat|said is true", re.I)
+RULE_PHRASE = re.compile(r"believable testimony that (?:they|he|she|it) (?:are|is) (.+?)\.(?:\s|$)", re.I)
 PRONOUN_START = re.compile(r"^((she|he|they|the same witness) also|(moreover|in addition|furthermore), "
                            r"(she|he|they|the same person)|this \w+ also)\b", re.I)
 
 
 def grounded_by_characteristic_function(args: list[str], attacks: list[tuple[str, str]]) -> set[str]:
+    args = list(dict.fromkeys(list(args) + [x for e in attacks for x in e]))
     attackers = {a: set() for a in args}
     for x, y in attacks:
         attackers[y].add(x)
@@ -44,10 +60,34 @@ def mentions(name: str, text: str) -> int:
 
 def name_counter(names: list[str]):
     """Counts of every witness name in a sentence, with one regex (longest names first)."""
+    if not names:
+        return lambda text: Counter()
     pat = re.compile(r"(?<![\w-])(" + "|".join(sorted((re.escape(n.lower()) for n in names), key=len, reverse=True))
                      + r")(?![\w-])")
     canon = {n.lower(): n for n in names}
     return lambda text: Counter(canon[m] for m in pat.findall(text.lower()))
+
+
+def _edit_distance(a: str, b: str) -> int:
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
+def uses_phrase(sentence: str, phrase: str) -> bool:
+    """The rule's attack phrase, or a typo of it (noise axes: at most 2 edits), or a claim
+    that the witness lied (content attacks)."""
+    flat = " ".join(sentence.split()).lower()
+    p = phrase.lower()
+    if p in flat or CONTENT_ATTACK.search(flat):
+        return True
+    words, k = flat.split(), len(p.split())
+    return any(_edit_distance(" ".join(words[i:i + k]).strip(".,;:!?\"'"), p) <= 2
+               for i in range(len(words) - k + 1))
 
 
 def audit_row(r: dict) -> list[str]:
@@ -57,18 +97,21 @@ def audit_row(r: dict) -> list[str]:
     problems = []
     # 1. second solver
     ext = grounded_by_characteristic_function(w, att)
-    if {x.lower() for x in ext} != {x.lower() for x in r["multi_label"]}:
+    ext_low = {x.lower() for x in ext}
+    if ext_low != {x.lower() for x in r["multi_label"]}:
         problems.append("SOLVER_T2")
     if g["query_witness"]:
-        b = "yes" if g["query_witness"] in ext else "no"
+        b = "yes" if g["query_witness"].lower() in ext_low else "no"
     else:
-        b = "yes" if any(s in ext for s in g["stmt_speakers"]) else "no"
-    if b != r["binary"]:
+        b = "yes" if any(s.lower() in ext_low for s in g["stmt_speakers"]) else "no"
+    if b != str(r["binary"]).lower():
         problems.append("SOLVER_T1")
     # 2. text vs graph
     count = name_counter(w)
     named = [(sp, u, count(u)) for sp, u in utts]
     edges = set(att)
+    m = RULE_PHRASE.search(" ".join(r["multi_label_prompt"].split()))
+    phrase = m.group(1) if m else None
     for a, t in att:
         carriers = [u for sp, u, c in named if sp == a and c[t] >= (2 if a == t else 1)]
         if not carriers:
@@ -77,6 +120,10 @@ def audit_row(r: dict) -> list[str]:
             # the only sentences that could carry the attack are denials / questions / ...:
             # the gold says "attack", the text says "no attack"
             problems.append(f"EDGE_ON_NON_ATTACK {a}->{t}")
+        elif phrase and not any(uses_phrase(u, phrase) for u in carriers):
+            # "Y is not credible" while the rule says "trevulous": not an attack in the
+            # sense of the rule, yet the gold counts it
+            problems.append(f"ATTACK_WITHOUT_RULE_PHRASE {a}->{t}")
     for sp, u, c in named:
         if sp is None:
             if c:
@@ -84,11 +131,27 @@ def audit_row(r: dict) -> list[str]:
             continue
         if not c[sp] and not PRONOUN_START.match(u):
             problems.append(f"SPEAKER_NOT_IN_SENTENCE {sp}")
+        non_attack = NON_ATTACK.search(" ".join(u.split()))
         for x in c:
-            if x != sp and (sp, x) not in edges and not NON_ATTACK.search(" ".join(u.split())):
+            if x != sp and (sp, x) not in edges and not non_attack:
                 problems.append(f"UNEXPLAINED {sp} mentions {x}: {u[:80]}")
-    if set(w) - {sp for sp, _ in utts}:
+        if c[sp] >= 2 and (sp, sp) not in edges and not non_attack:
+            problems.append(f"UNEXPLAINED_SELF {sp}: {u[:80]}")
+    speakers = {sp for sp, _ in utts if sp is not None}
+    if set(w) - speakers:
         problems.append("SILENT_WITNESS")
+    if speakers - set(w):
+        problems.append("PHANTOM_SPEAKER")
+    # the question asks about the gold statement / witness (outside the testimonies)
+    if "stmt" in g:
+        rest = " ".join(r["binary_prompt"].split()).lower()
+        for _, u in sorted(utts, key=lambda x: -len(x[1])):
+            rest = rest.replace(" ".join(u.split()).lower(), " ")
+        if g["query_witness"]:
+            if not mentions(g["query_witness"], rest):
+                problems.append("QUESTION_NOT_ABOUT_GOLD_WITNESS")
+        elif " ".join(g["stmt"].split()).lower() not in rest:
+            problems.append("QUESTION_NOT_ABOUT_GOLD_STATEMENT")
     # synthetic suite: the graph written by the units equals the gold graph, and the
     # closed form (Steging's parity rule) gives the same answers as the solver
     if "kinds" in g:
@@ -111,11 +174,12 @@ def audit_row(r: dict) -> list[str]:
             continue
         flat, cursor = " ".join(r[key].split()).lower(), 0
         for i in order:
-            pos = flat.find(" ".join(utts[i][1].split()).lower(), cursor)
+            needle = " ".join(utts[i][1].split()).lower()
+            pos = flat.find(needle, cursor)
             if pos < 0:
                 problems.append(f"NOT_RENDERED in {key} (in order): {utts[i][1][:60]}")
                 break
-            cursor = pos + 1
+            cursor = pos + len(needle)    # the next sentence starts after this one
         for k, i in enumerate(order):
             sp, u = utts[i]
             if sp is not None and PRONOUN_START.match(u.strip()):

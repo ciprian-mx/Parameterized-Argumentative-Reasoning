@@ -139,6 +139,9 @@ def main():
                 "max_out_degree", "max_depth", "query_depth", "query_in_degree",
                 "query_component_size", "n_outside_query_component",
                 "len_binary_chars", "len_multi_chars"] + (["gold_n_believed", "frac_believed"] if gold else [])
+    # shifted test sets: the parser may find no question (query_* = None) -> still a report
+    num_cols = [c for c in num_cols if c in df]
+    df[num_cols] = df[num_cols].apply(pd.to_numeric, errors="coerce")
 
     lines = [f"# Data analysis: `{args.data}`", "", f"Puzzles: **{len(df)}**", ""]
     lines += ["## Parsing", "",
@@ -170,7 +173,8 @@ def main():
               "### Shape of the queried component", "", "| shape | count |", "|---|---|", md_counts(df["shape"]), "",
               "### Query depth", "", "| depth | count |", "|---|---|", md_counts(df.query_depth.sort_values(), 40), "",
               f"- graphs with a cycle: {int(df.has_cycle.sum())}",
-              f"- max out-degree observed: {int(df.max_out_degree.max())}", "",
+              f"- max out-degree observed: {int(df.max_out_degree.max()) if df.max_out_degree.notna().any() else 0}",
+              f"- puzzles where the parser found the queried witness: {int(df.query_depth.notna().sum())}", "",
               "## Attack phrases", "",
               f"- distinct phrases declared in rules: **{len(rule_phr)}**", "",
               "| phrase | puzzles |", "|---|---|"]

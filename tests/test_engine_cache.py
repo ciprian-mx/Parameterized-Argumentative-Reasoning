@@ -38,3 +38,70 @@ def test_cut_line_is_ignored_and_model_id_is_part_of_the_key(tmp_path):
     inner = Counting()
     CachedEngine(inner, path, "other-model").generate(chats("a"), [{}])
     assert inner.seen == ["a"]                                  # different model: no reuse
+
+
+def test_a_cut_line_does_not_swallow_the_next_answer(tmp_path):
+    path = tmp_path / "cache.jsonl"
+    CachedEngine(Counting(), path, "m").generate(chats("a"), [{}])
+    with open(path, "a", encoding="utf-8") as f:
+        f.write('{"k": "broken')                                # crash in the middle of a write
+    CachedEngine(Counting(), path, "m").generate(chats("b"), [{}])
+    with open(path, "a", encoding="utf-8") as f:
+        f.write('[1, 2]\n{"k": 1, "v": "x"}\n{"k": "z", "v": null}\n')   # not records: ignored
+    inner = Counting()
+    eng = CachedEngine(inner, path, "m")
+    eng.generate(chats("a", "b"), [{}, {}])
+    assert inner.seen == [] and eng.hits == 2                  # "b" was written on a line of its own
+
+
+def test_cache_model_id_keeps_old_keys_valid():
+    from argpart.engine import cache_model_id
+    assert cache_model_id("Qwen/Qwen3.5-4B", "0.34.0") == "Qwen/Qwen3.5-4B|vllm=0.34.0"
+    assert cache_model_id("m", "1", max_tokens=128, seed=3) == "m|vllm=1|max_tokens=128|seed=3"
+
+
+def test_a_chat_too_long_for_the_context_gets_an_empty_answer(monkeypatch):
+    import argpart.engine as E
+    monkeypatch.setattr(E, "_sampling_params", lambda schema, max_tokens: None)   # no vLLM here
+
+    class Tok:
+        def apply_chat_template(self, m, **kw):
+            return list(range(len(m[-1]["content"])))           # one token per character
+
+    class Out:
+        def __init__(self, text):
+            self.outputs = [type("O", (), {"text": text})()]
+
+    class FakeLLM:
+        def __init__(self):
+            self.batches = []
+
+        def get_tokenizer(self):
+            return Tok()
+
+        def chat(self, msgs, sampling_params, use_tqdm, chat_template_kwargs):
+            self.batches.append([m[-1]["content"] for m in msgs])
+            if any(len(m[-1]["content"]) > 90 for m in msgs):
+                raise ValueError("prompt longer than max_model_len")   # vLLM fails the whole batch
+            return [Out("ok:" + m[-1]["content"]) for m in msgs]
+
+    eng = object.__new__(E.VLLMEngine)                         # skip __init__ (it loads a model)
+    eng.llm, eng.max_model_len, eng.max_tokens = FakeLLM(), 100, 10
+    out = eng.generate(chats("short", "x" * 95, "also short"), [{}] * 3)
+    assert out == ["ok:short", "", "ok:also short"]
+    assert eng.llm.batches == [["short", "also short"]]
+
+
+def test_an_answer_skipped_for_length_is_not_cached(tmp_path):
+    class SkipsLong(Counting):
+        def generate(self, messages, schemas):
+            out = super().generate(messages, schemas)
+            self.skipped = {i for i, m in enumerate(messages) if len(m[0]["content"]) > 5}
+            return ["" if i in self.skipped else t for i, t in enumerate(out)]
+
+    inner = SkipsLong()
+    eng = CachedEngine(inner, tmp_path / "c.jsonl", "m")
+    expected = [json.dumps({"echo": "a"}), ""]
+    assert eng.generate(chats("a", "toolong"), [{}, {}]) == expected
+    assert eng.generate(chats("a", "toolong"), [{}, {}]) == expected
+    assert inner.seen == ["a", "toolong", "toolong"]          # asked again, never read from the cache

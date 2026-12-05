@@ -28,7 +28,20 @@ FLAG_NAMES = (
     "unknown_question",      # question template not recognised
     "no_attacks",            # several witnesses but not a single attack was found
     "fact_mentions_witness", # a non-attack testimony names another witness (missed attack?)
+    "duplicate_speaker",     # a witness testifies more than once (never in train)
+    "no_witnesses",          # not a single "Witness X says that ..." line was found
 )
+
+# Flags that describe the puzzle without casting doubt on the parse: the parser reads every
+# line of a witness who testifies twice (all attacks count), and is exact on such puzzles
+# (synth/plain: 322/322 with this flag alone). The hybrid keeps the parser's answer when
+# these are the only flags (D20).
+INFO_FLAGS = frozenset({"duplicate_speaker"})
+
+
+def needs_llm(flags) -> bool:
+    """Hybrid routing: hand the puzzle to the LLM if a flag says the parse may be wrong."""
+    return bool(set(flags) - INFO_FLAGS)
 
 
 @dataclass
@@ -58,6 +71,10 @@ def _flags(pz: Puzzle) -> list[str]:
         out.append("no_attacks")
     if _fact_mentions_witness(pz):
         out.append("fact_mentions_witness")
+    if pz.duplicate_speakers:
+        out.append("duplicate_speaker")
+    if not pz.witnesses:
+        out.append("no_witnesses")
     return out
 
 
@@ -68,8 +85,9 @@ def _fact_mentions_witness(pz: Puzzle) -> bool:
     e.g. "Witness X says that witness Y is lying." or "... that Y is a liar".
     """
     names = set(pz.witnesses)
-    for w, s in pz.facts.items():
-        if any(tok in names and tok != w for tok in re.findall(r"[A-Za-z][\w'-]*", s)):
+    for w, s in pz.fact_lines:
+        # any letter may start a name: "Ștefan", "Łukasz", "Élodie" count too
+        if any(tok in names and tok != w for tok in re.findall(r"[^\W\d_][\w'-]*", s)):
             return True
     return False
 
@@ -80,9 +98,9 @@ def predict_binary(pz: Puzzle) -> tuple[str, list[str]]:
         return answer_binary(pz.witnesses, pz.attacks, pz.queried[0]), flags
     flags.append("query_not_found" if not pz.queried else "query_ambiguous")
     if pz.queried:
-        # Ambiguous: believable only if every witness who made the statement is believed.
+        # Several witnesses made the statement: believable if ANY of them is believed (D15).
         answers = {answer_binary(pz.witnesses, pz.attacks, w) for w in pz.queried}
-        return ("yes" if answers == {"yes"} else "no"), flags
+        return ("yes" if "yes" in answers else "no"), flags
     return FALLBACK_BINARY, flags
 
 
