@@ -59,19 +59,19 @@ The training set has 3,000 puzzles with 5–73 witnesses and attack chains up to
 
 ```mermaid
 flowchart LR
-    P["Puzzle text"] --> E["Graph extraction<br/>(rule-based parser · LLM ≤ 8B)"]
-    E --> G["Attack graph<br/>witnesses + attacks"]
-    G --> S["Grounded solver<br/>(fixed point)"]
+    P["Puzzle text"] --> E["LLM extraction or rewriter (Qwen3.5-4B)"]
+    E --> G["Attack graph (witnesses + attacks)"]
+    G --> S["Grounded solver (fixed point)"]
     S --> T1["Task 1: yes / no"]
     S --> T2["Task 2: believed witnesses"]
-    E -. "unclear cases (flags)" .-> L["LLM fallback"]
+    P -. "offline verification" .-> R["Reference regex parser (verify.py)"]
 ```
 
-1. **Extraction.** A rule-based parser reads the attack phrase declared in the rule and turns every testimony into an attack or a fact. Cases it cannot handle are flagged and routed to an LLM extractor (Qwen3.5-4B, one call per testimony, names aligned to their spelling in the text). `src/argpart/system.py` runs three modes: parser only, LLM only, and hybrid (parser unless it raises a flag).
-2. **Solving.** Grounded semantics (Dung, 1995), computed as a fixed point: a witness is believed iff every attacker is defeated. The solver needs no recursion and terminates on cyclic graphs (cycles are left undecided and treated as not believed).
-3. **Comparison.** The pipeline is compared with an LLM that answers directly (zero-shot and chain-of-thought), as a function of graph depth.
+1. **Extraction (`llm` primary, `rewriter` alternative).** Qwen3.5-4B (4.66B total parameters) reads each testimony with constrained JSON decoding and extracts four fields (`speaker`, `verb`, `attacks`, `accusation_phrase`), with name alignment back to exact spellings in the text and optional rule-phrase filtering. Four prompt styles (`baseline_2field`, `few_shot`, `rules`, `few_shot_rules`) are evaluated alongside an alternative **LLM sentence rewriter** (`src/argpart/rewriter.py`) that rewrites each testimony into canonical simple form while keeping names verbatim so the deterministic parser can parse it. `src/argpart/system.py` runs three modes: `llm`, `rewriter`, and `parser` (`hybrid` routing has been removed).
+2. **Solving.** Grounded semantics (Dung, 1995), computed as a fixed point: a witness is believed iff every attacker is defeated. The solver needs no recursion and terminates on cyclic graphs (cycles are left undecided and treated as not believed). Task 1 matches the queried statement against extracted facts (including single-token nonce exact matches) with a size-budgeted LLM fallback (`src/argpart/query.py`).
+3. **Verification & Comparison.** The deterministic regex parser (`src/argpart/parser.py`) is retained as an independent reference tool for offline LLM-vs-regex agreement checks and label-free Test 3 cross-block consistency (`src/argpart/verify.py`), as well as the parser backend for `rewriter` mode. We also compare against direct-LLM baselines (zero-shot and chain-of-thought) as a function of graph depth.
 
-Design decisions and their rationale are documented in [`notes/decisions.md`](notes/decisions.md); data findings in [`notes/data.md`](notes/data.md).
+Design decisions and their rationale are documented in [`notes/decisions.md`](notes/decisions.md); data findings in [`notes/data.md`](notes/data.md); official test-set input analysis in [`notes/test_sets.md`](notes/test_sets.md).
 
 ## Results
 
@@ -80,12 +80,12 @@ Development set: 298 fixed puzzles ([`configs/splits/dev_ids.txt`](configs/split
 | System | Task 1 macro-F1 | Task 1 acc. | Task 2 strict acc. | Task 2 item F1 |
 |---|---:|---:|---:|---:|
 | always "yes" + all witnesses | 0.271 | 0.372 | 0.000 | 0.710 |
-| rule-based parser + grounded solver | **1.000** | **1.000** | **1.000** | **1.000** |
+| reference parser + grounded solver | **1.000** | **1.000** | **1.000** | **1.000** |
 | LLM extractor (Qwen3.5-4B) + grounded solver | **1.000** | **1.000** | **1.000** | **1.000** |
-| hybrid (parser + LLM fallback) | **1.000** | **1.000** | **1.000** | **1.000** |
+| LLM 4-field prompts & rewriter (7-axis dev suite) | *in progress* | | | |
 | direct LLM (zero-shot / CoT) | *in progress* | | | |
 
-The rule-based system is exact on the training distribution; the open question is robustness on the shifted test sets. All results, with the run that produced each number, are tracked in [`notes/results.md`](notes/results.md).
+`Qwen3.5-4B` reached `1.000 / 1.000` on dev and all 6 original OOD sets (`notebooks/03_system_eval.ipynb`), while the 19-axis stress evaluation (`notebooks/04_stress_eval.ipynb`) exposed shift failure modes (nonce vocabularies, hard names, scale, cycles), motivating the current 4-field prompt ablation and sentence-rewriter evaluation across the 7-axis dev validation suite (`notebooks/05_llm_prompt_and_rewriter_eval.ipynb`). All results, with the run that produced each number, are tracked in [`notes/results.md`](notes/results.md).
 
 ## Repository structure
 
@@ -94,14 +94,17 @@ The rule-based system is exact on the training distribution; the open question i
 │   ├── data.py            # fixed dev split, rebuilt from Hugging Face when data/ is absent
 │   ├── evaluate.py        # official metrics (macro-F1, strict accuracy, item F1)
 │   ├── solver.py          # grounded semantics, fixed-point labelling
-│   ├── parser.py          # rule-based prompt parser
+│   ├── parser.py          # reference regex parser (standard, quoted, trust lines, multi-phrase rules, "can it be believed that")
 │   ├── metadata.py        # graph depth, shape, degrees, cycles
-│   ├── pipeline.py        # parser + solver, flags and fallbacks
-│   ├── llm_extract.py     # LLM extractor: segmentation, prompts, output parsing, name alignment
-│   ├── query.py           # Task 1: which testimony (or witness) the question is about
-│   ├── engine.py          # vLLM wrapper + on-disk answer cache (resumable runs)
-│   ├── system.py          # full system: parser / LLM / hybrid
+│   ├── pipeline.py        # reference parser + solver with diagnostic flags
+│   ├── llm_extract.py     # 2-field & 4-field LLM extractor, 4 prompt styles, segmentation, name alignment
+│   ├── rewriter.py        # LLM sentence rewriter -> parser.py + grounded solver
+│   ├── query.py           # Task 1 statement matching + single-token nonce match + size-budgeted LLM fallback
+│   ├── engine.py          # vLLM wrapper (with optional logprobs) + resumable JSONL cache
+│   ├── system.py          # full system: llm / parser / rewriter
+│   ├── verify.py          # offline LLM-vs-regex verification + label-free Test 3 cross-block consistency
 │   ├── submission.py      # checks a submission file against the official format
+│   ├── eval_suite.py      # 7-axis dev validation suite (dev_clean, quoted, multiphrase, trivia_dup, nonce_all, trust, hard_names_scale)
 │   ├── ood.py             # 6 shifted dev sets (template, verbs, synonyms, names, mentions, size)
 │   ├── stress.py          # stress suite: 19 axes, edits of the official text
 │   ├── synth.py           # synthetic suite: the same 19 axes, graph first (Steging et al.)
@@ -109,18 +112,20 @@ The rule-based system is exact on the training distribution; the open question i
 ├── scripts/
 │   ├── analyze_data.py    # exploratory data report
 │   ├── make_splits.py     # fixed train/dev split
+│   ├── make_eval_suite.py # 7-axis dev validation suite generator
 │   ├── make_ood.py, make_stress.py, make_synth.py            # generated dev sets
 │   ├── audit_stress.py, mutation_test_audit.py, validate_synth.py   # checks of their gold answers
 │   ├── baseline_trivial.py
 │   ├── run_parser_solver.py
 │   ├── llm_bakeoff.py     # extractor bake-off (notebooks 01-02)
-│   ├── run_system.py      # full system, all modes, cached (notebooks 03-04)
-│   ├── compare_suites.py  # stress vs synthetic suite, axis by axis
+│   ├── run_system.py      # full system (llm / parser / rewriter / all, cached, --verify)
+│   ├── run_ablation.py    # 5-strategy ablation across probes + 7 dev axes (supports --fake-engine)
+│   ├── compare_suites.py  # stress vs synthetic comparison with pass/fail + CI agreement
 │   └── validate_submission.py
-├── notebooks/             # Colab runs (GPU): bake-off, OOD sets, full system, stress + synthetic suites
-├── tests/                 # unit tests (pytest)
-├── configs/               # dev ids (versioned), probe testimonies
-├── notes/                 # research log, data findings, decisions, results
+├── notebooks/             # 5 Colab notebooks (GPU): bake-off, OOD sets, full system, stress + synth, 4-field prompt & rewriter ablation
+├── tests/                 # 134 unit & integration tests (pytest)
+├── configs/               # fixed dev_ids.txt (versioned) and 35 hard probe testimonies (probes/hard_testimonies.jsonl)
+├── notes/                 # research log, data findings, decisions, results, official test-set input analysis (test_sets.md)
 ├── data/                  # not versioned; created by the scripts
 └── runs/                  # not versioned; one folder per experiment
 ```
@@ -159,11 +164,20 @@ python scripts/make_splits.py --check
 # 3. Explore the data (report in runs/data_analysis/report.md)
 python scripts/analyze_data.py
 
-# 4. Run the rule-based system and evaluate it
+# 4. Build the 7-axis dev validation suite (350 puzzles)
+python scripts/make_eval_suite.py --n 50
+
+# 5. Dry-run the 5-strategy ablation locally (no GPU) or run on GPU
+python scripts/run_ablation.py --fake-engine --n 5 --out runs/ablation_dry
+python scripts/run_ablation.py --model Qwen/Qwen3.5-4B --out runs/ablation/Qwen3.5-4B --cache runs/cache.jsonl
+
+# 6. Run the primary LLM system with offline regex verification (or reference parser on CPU)
+python scripts/run_system.py --mode llm --prompt-style few_shot_rules --verify --model Qwen/Qwen3.5-4B --data dev=data/splits/dev.jsonl --out runs/system
 python scripts/run_parser_solver.py --data data/splits/dev.jsonl --out runs/parser_solver_dev
 
-# 5. Evaluate any prediction file in the official format
+# 7. Evaluate predictions or validate a submission against test inputs
 python -m argpart.evaluate --gold data/splits/dev.jsonl --pred runs/parser_solver_dev/predictions.jsonl
+python scripts/validate_submission.py --test data/raw/sample_test.jsonl runs/system/dev/llm/predictions.jsonl
 ```
 
 Predictions follow the official submission format, one JSON object per line:
@@ -175,18 +189,19 @@ Predictions follow the official submission format, one JSON object per line:
 ## Status
 
 - [x] Evaluation aligned with the official rules
-- [x] Grounded solver + unit tests
-- [x] Rule-based parser, graph metadata, data analysis
-- [x] Fixed, stratified dev split
+- [x] Grounded solver, reference regex parser, graph metadata, and data analysis
+- [x] Fixed, stratified dev split (`configs/splits/dev_ids.txt`)
+- [x] Synthetic out-of-distribution dev sets (6 OOD sets, 19-axis stress + graph-first synthetic suites, and 7-axis dev validation suite with 35 hard probes)
+- [x] Official test-set input analysis (`notes/test_sets.md`)
+- [x] LLM-first 4-field graph extractor (`baseline_2field`, `few_shot`, `rules`, `few_shot_rules`), LLM sentence rewriter (`rewriter.py`), and offline regex verification (`verify.py`) — 134 passing tests
+- [ ] Prompt & rewriter ablation on Colab L4 (`notebooks/05_llm_prompt_and_rewriter_eval.ipynb`) and conditional LoRA / logprob verification
 - [ ] Direct-LLM baselines (zero-shot, chain-of-thought)
-- [x] Synthetic out-of-distribution dev sets (6 OOD sets, a 19-axis stress suite, a graph-first synthetic suite)
-- [x] LLM graph extractor (prompting; LoRA dropped, see `notes/decisions.md`) and the hybrid system
 - [ ] Official submission (deadline: Dec 11, 2026, AoE)
 - [ ] System description paper (Dec 31, 2026)
 
 ## Rules compliance
 
-The system is designed to follow the [PART rules](https://argpart.github.io/): only open-weight models with at most 8B total parameters, no closed commercial APIs at any stage (including data generation), and model weights releasable under a permissive license. The official test data is never used for training or model selection.
+The system is designed to follow the [PART rules](https://argpart.github.io/): only open-weight models with at most 8B total parameters, no closed commercial APIs at any stage (including data generation), and model weights releasable under a permissive license. The official test data is never used for training, data generation, or model selection.
 
 ## Acknowledgements
 
