@@ -7,8 +7,9 @@ Answered by Michiel (PART2027) on Nov 30:
 - [x] Is a symbolic solver (deterministic code, no learned parameters) allowed in the pipeline? **Yes**, a small LLM combined with a symbolic solver is allowed. Warning: "the test set may have an unexpected distribution shift". The LLM counts towards the total parameter budget (the parser and the solver have no parameters).
 - [x] How are parameters counted for the 8B limit? **Total parameters, embeddings included**, so Qwen3-8B (8.2B) is too large.
 - [x] Will the gold labels of the test sets be released? **Yes**, after the final evaluation, for our own analysis.
-- [ ] No answer: can test sets 2 and 3 contain cycles or several attack phrases in the same puzzle? The submission example includes an empty list.
-- [ ] New: will the test files contain a `witnesses` field? The task page says every item has "a list of all witnesses", but `train` and `sample_test` on Hugging Face have no such column. Check on Dec 7; the code should use the field when it is present.
+- [x] No answer: can test sets 2 and 3 contain cycles or several attack phrases in the same puzzle? The submission example includes an empty list. **Seen in the test inputs (Dec 8):** no cycles or self-attacks in any set; several phrases per rule in test 3, block B2 (`notes/test_sets.md`).
+- [x] New: will the test files contain a `witnesses` field? The task page says every item has "a list of all witnesses", but `train` and `sample_test` on Hugging Face have no such column. **No** (Dec 8): the test files have only `id`, `binary_prompt` and `multi_label_prompt`.
+- [ ] Dec 8, to send: when the rule lists phrases ("… that they are a faker, not believable") and a testimony uses a phrase it does not list ("X is mendacious"), is that an attack? It decides 46 binary and 185 multi-label answers in test 3, block B2 (`notes/test_sets.md`, section 5).
 
 ## For the supervisor
 
