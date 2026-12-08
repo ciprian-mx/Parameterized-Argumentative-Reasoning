@@ -22,7 +22,7 @@ def load_dev(path: str | Path = DEV_PATH) -> list[dict]:
     if p.exists():
         return load_jsonl(p)
     from datasets import load_dataset
-    ids = set(DEV_IDS.read_text().split())
+    ids = set(DEV_IDS.read_text(encoding="utf-8").split())
     rows = [dict(r) for r in load_dataset("michiel/argpart", split="train") if r["id"] in ids]
     p.parent.mkdir(parents=True, exist_ok=True)
     with open(p, "w", encoding="utf-8") as f:

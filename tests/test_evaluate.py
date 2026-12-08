@@ -78,3 +78,13 @@ def test_odd_ids_and_empty_inputs_do_not_crash():
         evaluate(gold, [{"binary": "no"}])                     # no id
     assert task1_scores([], []) == {"macro_f1": 0.0, "accuracy": 0.0}
     assert task2_scores([], [])["strict_accuracy"] == 0.0
+    # bool True must not collide with int 1
+    with pytest.raises(SubmissionError):
+        evaluate([{"id": 1, "binary": "no", "multi_label": []}], [{"id": True, "binary": "no"}])
+    # strict_ids=False with unhashable id must not crash
+    s_unh = evaluate(gold, [{"id": ["a"], "binary": "no", "multi_label": []}], strict_ids=False)
+    assert s_unh["missing"] == 1
+    # empty predictions still return zeroed task1 & task2 keys when gold has them
+    s_empty = evaluate(gold, [])
+    assert s_empty["missing"] == 1
+    assert s_empty["task1"]["accuracy"] == 0.0 and s_empty["task2"]["strict_accuracy"] == 0.0

@@ -10,6 +10,7 @@ import argparse
 import json
 from pathlib import Path
 
+from argpart import PROJECT_ROOT
 from argpart.data import load_dev
 from argpart.llm_extract import segment
 from argpart.ood import AXES, make_axis
@@ -17,8 +18,8 @@ from argpart.ood import AXES, make_axis
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dev", default="data/splits/dev.jsonl")
-    ap.add_argument("--out", default="data/ood")
+    ap.add_argument("--dev", default=str(PROJECT_ROOT / "data" / "splits" / "dev.jsonl"))
+    ap.add_argument("--out", default=str(PROJECT_ROOT / "data" / "ood"))
     ap.add_argument("--axes", nargs="*", default=list(AXES))
     ap.add_argument("--n", type=int, default=200)
     args = ap.parse_args()
@@ -31,7 +32,8 @@ def main():
         for r in rows:
             for key, gl in (("binary_prompt", "lines_binary"), ("multi_label_prompt", "lines_multi")):
                 n_seg = len(segment(r[key]).testimonies)
-                assert n_seg == len(r["gold"][gl]), (r["id"], key, n_seg, len(r["gold"][gl]))
+                if n_seg != len(r["gold"][gl]):
+                    raise ValueError(f"{r['id']} {key}: segmented {n_seg} != gold {len(r['gold'][gl])}")
         with open(out / f"{axis}.jsonl", "w", encoding="utf-8") as f:
             for r in rows:
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")

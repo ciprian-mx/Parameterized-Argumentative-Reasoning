@@ -48,7 +48,7 @@ def validate(pred_path: str | Path, test_rows: list[dict], require_both: bool = 
         except json.JSONDecodeError as e:
             rep.errors.append(f"line {n}: invalid JSON ({e.msg})")
             continue
-        if not isinstance(obj, dict) or not isinstance(obj.get("id"), str) or not obj["id"]:
+        if not isinstance(obj, dict) or not isinstance(obj.get("id"), str) or not obj["id"].strip():
             rep.errors.append(f"line {n}: not an object with a non-empty string 'id'")
             continue
         preds.append(obj)
@@ -84,13 +84,14 @@ def validate(pred_path: str | Path, test_rows: list[dict], require_both: bool = 
             if any(not x.strip() for x in ml):
                 rep.errors.append(f"{p['id']}: empty name in multi_label")
                 continue
-            low = [x.lower() for x in ml]
+            low = [" ".join(x.split()).lower() for x in ml]
             if len(set(low)) != len(low):
                 rep.warnings.append(f"{p['id']}: repeated name in multi_label")
             text = prompts.get(p["id"], "")
-            # a whole name, not a piece of a word ("Al" must not match "Alice")
-            absent = [x for x in ml if not re.search(rf"(?<![\w'\u2019-]){re.escape(x.strip())}(?![\w-])",
-                                                         text, re.IGNORECASE)]
+            # a whole name, not a piece of a word ("Al" must not match "Alice", "O" not "O'Neil")
+            absent = [x for x in ml if not re.search(
+                rf"(?<![\w'\u2019-]){re.escape(x.strip())}(?![\w-])(?!['\u2019](?!s(?![\w-])))",
+                text, re.IGNORECASE)]
             if absent:
                 rep.warnings.append(f"{p['id']}: names not found in the puzzle: {absent[:3]}")
     return rep

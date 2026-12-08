@@ -135,7 +135,8 @@ def profile_of(row: dict, index: int) -> Profile:
         attackers[t].append(a)
     targets = dict(c.attacks)
     for w in c.witnesses:      # official shape: only fact witnesses have several attackers
-        assert w not in targets or len(attackers[w]) <= 1, (row["id"], w)
+        if w in targets and len(attackers[w]) > 1:
+            raise ValueError(f"non-official shape in {row['id']}: {w}")
 
     def length(x: str) -> int:
         n = 1
@@ -146,7 +147,8 @@ def profile_of(row: dict, index: int) -> Profile:
     others = [r for r in roots if r != c.queried]
     q_br = sorted((length(a) for a in attackers[c.queried]), reverse=True)
     binary = "yes" if q_br == [] or all(x % 2 == 0 for x in q_br) else "no"
-    assert binary == row.get("binary", binary), (row["id"], "parity rule != official gold")
+    if binary != row.get("binary", binary):
+        raise ValueError(f"{row['id']}: parity rule != official gold")
     return Profile(index, row["id"], len(c.witnesses), q_br,
                    [sorted((length(a) for a in attackers[r]), reverse=True) for r in others if attackers[r]],
                    sum(1 for r in others if not attackers[r]),
@@ -760,9 +762,11 @@ def _row(w: World, c: Cfg, rng, rid: str, axis: str, plain: bool = False) -> dic
         cf_bin = ("yes" if qw in cf_in else "no") if qw else ("yes" if any(x in cf_in for x in stmt_speakers)
                                                               else "no")
         cf = {"binary": cf_bin, "multi_label": sorted(cf_in)}
-        assert cf["binary"] == binary and set(cf["multi_label"]) == set(multi), (rid, "closed form != solver")
+        if cf["binary"] != binary or set(cf["multi_label"]) != set(multi):
+            raise ValueError(f"{rid}: closed form != solver")
     from_units = {(nm[sp], nm[t]) for sp, _, _, tt in sents if sp is not None for t in tt}
-    assert from_units == set(attacks), (rid, "units and graph disagree")
+    if from_units != set(attacks):
+        raise ValueError(f"{rid}: units and graph disagree")
     prof = w.profile
     return {"id": rid, "axis": axis,
             "binary_prompt": prompt(order_b, q_bin), "multi_label_prompt": prompt(order_m, q_multi),

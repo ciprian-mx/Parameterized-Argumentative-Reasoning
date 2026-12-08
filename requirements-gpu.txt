@@ -1,6 +1,7 @@
 # Se instalează peste requirements.txt: pip install -r requirements.txt -r requirements-gpu.txt
 torch
-transformers>=4.51
+transformers>=4.51,<5
+# <5 guards against transformers 5.x BatchEncoding API shifts next to vLLM 0.34.0
 accelerate
 peft
 trl

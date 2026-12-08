@@ -81,8 +81,9 @@ Development set: 298 fixed puzzles ([`configs/splits/dev_ids.txt`](configs/split
 |---|---:|---:|---:|---:|
 | always "yes" + all witnesses | 0.271 | 0.372 | 0.000 | 0.710 |
 | rule-based parser + grounded solver | **1.000** | **1.000** | **1.000** | **1.000** |
+| LLM extractor (Qwen3.5-4B) + grounded solver | **1.000** | **1.000** | **1.000** | **1.000** |
+| hybrid (parser + LLM fallback) | **1.000** | **1.000** | **1.000** | **1.000** |
 | direct LLM (zero-shot / CoT) | *in progress* | | | |
-| LLM extractor + grounded solver | *in progress* | | | |
 
 The rule-based system is exact on the training distribution; the open question is robustness on the shifted test sets. All results, with the run that produced each number, are tracked in [`notes/results.md`](notes/results.md).
 

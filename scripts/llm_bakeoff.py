@@ -20,12 +20,14 @@ import time
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from argpart import PROJECT_ROOT
 from argpart.data import load_dev, load_jsonl
 from argpart.engine import VLLMEngine, param_count
 from argpart.evaluate import task1_scores, task2_scores
 from argpart.llm_extract import assemble, build_messages, gold_lines, json_schema, parse_output, segment
 from argpart.parser import parse_prompt
 from argpart.solver import answer_binary, answer_multi_label
+from argpart.system import MAX_LISTED_WITNESSES
 
 
 def subset(rows: list[dict], n: int) -> list[dict]:
@@ -52,9 +54,12 @@ def build_requests(puzzles: list[dict], probes: list[dict], few_shot: bool) -> l
         else:               # official data: the parser graph is the reference
             witnesses, gold = gold_lines(prompt)
         seg = segment(prompt)
+        if len(seg.testimonies) != len(gold):
+            raise ValueError(f"{row['id']}: segmented {len(seg.testimonies)} testimonies != {len(gold)} gold lines")
+        listed = witnesses if len(witnesses) <= MAX_LISTED_WITNESSES else None
         for i, (line, g) in enumerate(zip(seg.testimonies, gold)):
             reqs.append(dict(kind="dev", key=(row["id"], i), witnesses=witnesses, testimony=line,
-                             messages=build_messages(seg.rule, witnesses, line, few_shot), gold=g))
+                             messages=build_messages(seg.rule, listed, line, few_shot), gold=g))
     for p in probes:
         reqs.append(dict(kind="probe", key=p["id"], witnesses=p["witnesses"], testimony=p["testimony"],
                          messages=build_messages(p["rule"], p["witnesses"], p["testimony"], few_shot),
@@ -120,9 +125,9 @@ def score_set(name: str, path: str, puzzles: list[dict], reqs: list[dict], outs:
             "accuracy": sum(probe_ok) / len(probe_ok),
             "by_category": {c: f"{sum(v)}/{len(v)}" for c, v in sorted(probe_cat.items())}},
         "dev": {"puzzles": len(puzzles), "testimonies": n_lines,
-                "testimony_accuracy": sum(line_ok) / n_lines,
+                "testimony_accuracy": sum(line_ok) / n_lines if n_lines else 0.0,
                 "edges": prf(tp, n_pred, n_gold),
-                "perfect_graphs": perfect / len(puzzles),
+                "perfect_graphs": perfect / len(puzzles) if puzzles else 0.0,
                 "task1": task1_scores(gold_bin, pred_bin),
                 "task2": task2_scores(gold_multi, pred_multi)},
         "flags": dict(flags),
@@ -137,10 +142,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--data", nargs="+", default=["data/splits/dev.jsonl"],
+    ap.add_argument("--data", nargs="+", default=[str(PROJECT_ROOT / "data" / "splits" / "dev.jsonl")],
                     help="paths, or name=path pairs; several sets -> one subfolder per set")
     ap.add_argument("--n-dev", type=int, default=30, help="puzzles per set (evenly spaced by id)")
-    ap.add_argument("--probes", default="configs/probes/hard_testimonies.jsonl")
+    ap.add_argument("--probes", default=str(PROJECT_ROOT / "configs" / "probes" / "hard_testimonies.jsonl"))
     ap.add_argument("--max-model-len", type=int, default=4096)
     ap.add_argument("--max-tokens", type=int, default=64)
     ap.add_argument("--no-few-shot", action="store_true")

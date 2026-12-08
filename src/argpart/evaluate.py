@@ -78,12 +78,19 @@ class SubmissionError(ValueError):
     pass
 
 
+def _safe_id(raw):
+    """Hashable id representation; rejects booleans (True == 1 in Python) and unhashables."""
+    if isinstance(raw, str) or (isinstance(raw, int) and not isinstance(raw, bool)):
+        return raw
+    return repr(raw)
+
+
 def check_ids(gold_rows: list[dict], pred_rows: list[dict]) -> None:
     """Official rule: a file with unknown or duplicate ids is rejected."""
-    ids = [r.get("id") if isinstance(r.get("id"), (str, int)) else repr(r.get("id")) for r in pred_rows]
+    ids = [_safe_id(r.get("id")) for r in pred_rows]
     counts = Counter(ids)
     dup = {i for i, c in counts.items() if c > 1}
-    unknown = set(counts) - {r["id"] for r in gold_rows}
+    unknown = set(counts) - {_safe_id(r["id"]) for r in gold_rows}
     if dup or unknown:
         raise SubmissionError(f"duplicate ids: {sorted(dup, key=str)[:5]}; "
                               f"unknown ids: {sorted(unknown, key=str)[:5]}")
@@ -94,18 +101,22 @@ def evaluate(gold_rows: list[dict], pred_rows: list[dict], strict_ids: bool = Tr
     duplicate ids raise SubmissionError (as in the official evaluation)."""
     if strict_ids:
         check_ids(gold_rows, pred_rows)
-    preds = {r.get("id"): r for r in pred_rows}
-    missing = [r["id"] for r in gold_rows if r["id"] not in preds]
+    preds = {_safe_id(r.get("id")): r for r in pred_rows}
+    missing = [r["id"] for r in gold_rows if _safe_id(r["id"]) not in preds]
     out = {"n": len(gold_rows), "missing": len(missing)}
-    if any("binary" in r for r in pred_rows):
+    has_gold_t1 = any("binary" in r for r in gold_rows)
+    has_gold_t2 = any("multi_label" in r for r in gold_rows)
+    score_t1 = has_gold_t1 and (any("binary" in r for r in pred_rows) or not pred_rows)
+    score_t2 = has_gold_t2 and (any("multi_label" in r for r in pred_rows) or not pred_rows)
+    if score_t1:
         out["task1"] = task1_scores(
             [r["binary"] for r in gold_rows],
-            [preds.get(r["id"], {}).get("binary") for r in gold_rows],
+            [preds.get(_safe_id(r["id"]), {}).get("binary") for r in gold_rows],
         )
-    if any("multi_label" in r for r in pred_rows):
+    if score_t2:
         out["task2"] = task2_scores(
             [r["multi_label"] for r in gold_rows],
-            [preds.get(r["id"], {}).get("multi_label") for r in gold_rows],
+            [preds.get(_safe_id(r["id"]), {}).get("multi_label") for r in gold_rows],
         )
     return out
 

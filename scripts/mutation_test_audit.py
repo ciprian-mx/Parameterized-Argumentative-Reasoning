@@ -20,7 +20,8 @@ from collections import Counter
 from pathlib import Path
 
 from argpart import PROJECT_ROOT
-from argpart.audit import CONTENT_ATTACK, NON_ATTACK, PRONOUN_START, _edit_distance, audit_row, mentions
+from argpart.audit import CONTENT_ATTACK, NON_ATTACK, PRONOUN_START, _osa_distance, audit_row, mentions
+from argpart.data import load_jsonl
 from argpart.solver import answer_multi_label, believed
 
 
@@ -69,7 +70,7 @@ def m_wrong_question(r, rng):
     """The question asks about something else than the gold statement / witness."""
     g = r["gold"]
     lines = r["binary_prompt"].split("\n")
-    k = next((i for i, ln in enumerate(lines) if ln.startswith("Final question")), None)
+    k = next((i for i, ln in enumerate(lines) if re.match(r"^(?:final\s+)?question\b", ln, re.I)), None)
     if k is None:
         return False
     if g.get("query_witness"):
@@ -84,6 +85,19 @@ def m_wrong_question(r, rng):
         return False
     lines[k] = new
     r["binary_prompt"] = "\n".join(lines)
+    return True
+
+
+def m_wrong_stmt_speaker(r, rng):
+    """Gold stmt_speakers names a witness who did not make the queried statement."""
+    g = r["gold"]
+    if g.get("query_witness") or "stmt" not in g:
+        return False
+    others = [w for w in g["witnesses"] if w not in g["stmt_speakers"]]
+    if not others:
+        return False
+    g["stmt_speakers"] = [rng.choice(others)]
+    regold(r)
     return True
 
 
@@ -109,7 +123,7 @@ def _replace_phrase(u: str, p: str, alt: str) -> str:
     while i < len(words):
         win = " ".join(words[i:i + k])
         core = win.rstrip(".,;:!?\"'")
-        if _edit_distance(core.lower(), p.lower()) <= 2:
+        if _osa_distance(core.lower(), p.lower()) <= 1:
             out.append(alt + win[len(core):])
             i += k
         else:
@@ -256,14 +270,15 @@ MUTATIONS = {"drop_edge": m_drop_edge, "add_edge": m_add_edge, "attack_to_denial
              "wrong_answer": m_wrong_answer, "drop_rendered": m_drop_rendered, "wrong_speaker": m_wrong_speaker,
              "detach_pronoun": m_detach_pronoun, "misordered_render": m_misordered_render,
              "drop_self_attack": m_drop_self_attack, "wrong_question": m_wrong_question,
-             "english_phrase": m_english_phrase}
+             "wrong_stmt_speaker": m_wrong_stmt_speaker, "english_phrase": m_english_phrase}
 
 
 def run(rows: list[dict], seed: int = 0) -> dict:
     rng = random.Random(seed)
     res = {k: Counter() for k in MUTATIONS}
     for r in rows:
-        assert not audit_row(r), r["id"]           # the clean puzzle passes
+        if probs := audit_row(r):
+            raise RuntimeError(f"clean puzzle failed audit: {r['id']}: {probs}")
         for name, fn in MUTATIONS.items():
             m = copy.deepcopy(r)
             if not fn(m, rng):
@@ -279,17 +294,22 @@ def main():
     args = ap.parse_args()
     # "huge" (500-1,000 witnesses) is skipped: the mutations scan every name in every sentence,
     # and the generator code paths it uses are the same as for the other axes.
-    rows = [json.loads(line) for f in sorted(Path(args.dir).glob("*.jsonl")) if f.stem != "huge"
-            for line in open(f, encoding="utf-8")]
+    rows = [r for f in sorted(Path(args.dir).glob("*.jsonl")) if f.stem != "huge" for r in load_jsonl(f)]
     res = run(rows)
     print(f"{'mutation':18s} {'applied':>8s} {'caught':>8s}  rate")
     missed = 0
+    never_applied = []
     for k, c in res.items():
-        rate = f"{c['caught'] / c['applied']:.3f}" if c["applied"] else "n/a (never applicable)"
+        if not c["applied"]:
+            never_applied.append(k)
+            rate = "n/a (NEVER APPLIED)"
+        else:
+            rate = f"{c['caught'] / c['applied']:.3f}"
         print(f"{k:18s} {c['applied']:8d} {c['caught']:8d}  {rate}")
         missed += c["applied"] - c["caught"]
-    print("ALL CAUGHT" if missed == 0 else f"MISSED {missed} injected bugs")
-    sys.exit(1 if missed else 0)
+    ok = missed == 0 and not never_applied
+    print("ALL CAUGHT" if ok else f"MISSED {missed} injected bugs; never applied: {never_applied}")
+    sys.exit(0 if ok else 1)
 
 
 if __name__ == "__main__":

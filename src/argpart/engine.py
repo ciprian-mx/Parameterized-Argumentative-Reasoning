@@ -29,6 +29,24 @@ def _sampling_params(schema: dict, max_tokens: int):
                               guided_decoding=GuidedDecodingParams(json=schema))
 
 
+def _token_count(tok, m: list[dict]) -> int | None:
+    """Count prompt tokens across transformers versions (plain list[int] or BatchEncoding dict)
+    and tokenizers with or without `enable_thinking`."""
+    for kw in (dict(tokenize=True, add_generation_prompt=True, enable_thinking=False),
+               dict(tokenize=True, add_generation_prompt=True)):
+        try:
+            res = tok.apply_chat_template(m, **kw)
+            if isinstance(res, dict) or hasattr(res, "input_ids"):
+                ids = res["input_ids"] if isinstance(res, dict) else res.input_ids
+                return len(ids[0]) if ids and isinstance(ids[0], list) else len(ids)
+            return len(res)
+        except TypeError:
+            continue
+        except Exception:  # noqa: BLE001
+            return None
+    return None
+
+
 class VLLMEngine:
     """Greedy, schema-constrained chat generation; thinking disabled (Qwen3/3.5)."""
 
@@ -66,19 +84,18 @@ class VLLMEngine:
 
     def _too_long(self, messages: list[list[dict]]) -> list[bool]:
         """Chats whose prompt would not fit in the context window (vLLM rejects the
-        whole batch for one of them). Unknown length -> let vLLM decide."""
+        whole batch for one of them). Falls back to a conservative char estimate if the
+        tokenizer is unavailable, so the guard is never silently disabled."""
+        limit = self.max_model_len - self.max_tokens - 32
         try:
             tok = self.llm.get_tokenizer()
         except Exception:  # noqa: BLE001
-            return [False] * len(messages)
-        limit = self.max_model_len - self.max_tokens
+            tok = None
         out = []
         for m in messages:
-            try:
-                n = len(tok.apply_chat_template(m, tokenize=True, add_generation_prompt=True,
-                                                enable_thinking=False))
-            except Exception:  # noqa: BLE001
-                n = 0
+            n = _token_count(tok, m) if tok is not None else None
+            if n is None:
+                n = sum(len(turn.get("content", "")) for turn in m) // 3
             out.append(n > limit)
         return out
 
@@ -143,6 +160,8 @@ class CachedEngine:
         return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
     def generate(self, messages: list[list[dict]], schemas: list[dict]) -> list[str]:
+        if len(messages) != len(schemas):
+            raise ValueError(f"{len(messages)} messages but {len(schemas)} schemas")
         keys = [self.key(m, s) for m, s in zip(messages, schemas)]
         todo = list(dict.fromkeys(k for k in keys if k not in self.cache))
         self.hits += len(keys) - len(todo)
@@ -156,6 +175,7 @@ class CachedEngine:
             if len(texts) != len(part):
                 raise RuntimeError(f"{len(texts)} answers for {len(part)} chats")
             skipped = getattr(self.engine, "skipped", set())
+            written = 0
             with open(self.path, "a", encoding="utf-8") as f:
                 for j, (k, t) in enumerate(zip(part, texts)):
                     if j in skipped:       # did not fit in the context window: not an answer to keep
@@ -163,10 +183,11 @@ class CachedEngine:
                         continue
                     self.cache[k] = t
                     f.write(json.dumps({"k": k, "v": t}, ensure_ascii=False) + "\n")
+                    written += 1
                 f.flush()
                 os.fsync(f.fileno())
             if self.verbose:
-                print(f"  cache: +{len(part)} answers ({len(self.cache)} in {self.path.name})", flush=True)
+                print(f"  cache: +{written} answers ({len(self.cache)} in {self.path.name})", flush=True)
         return [self.cache[k] if k in self.cache else uncached[k] for k in keys]
 
 

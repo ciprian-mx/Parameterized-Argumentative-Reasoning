@@ -13,6 +13,7 @@ import random
 from collections import defaultdict
 from pathlib import Path
 
+from argpart import PROJECT_ROOT
 from argpart.evaluate import load_jsonl
 from argpart.metadata import graph_metadata
 from argpart.parser import parse_prompt
@@ -37,11 +38,11 @@ def write_jsonl(path: Path, rows: list[dict]) -> None:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--data", default="data/raw/train.jsonl")
+    ap.add_argument("--data", default=str(PROJECT_ROOT / "data" / "raw" / "train.jsonl"))
     ap.add_argument("--dev-size", type=int, default=300)
     ap.add_argument("--seed", type=int, default=13)
-    ap.add_argument("--ids-dir", default="configs/splits")
-    ap.add_argument("--out-dir", default="data/splits")
+    ap.add_argument("--ids-dir", default=str(PROJECT_ROOT / "configs" / "splits"))
+    ap.add_argument("--out-dir", default=str(PROJECT_ROOT / "data" / "splits"))
     ap.add_argument("--check", action="store_true", help="rebuild the files from the saved dev ids")
     args = ap.parse_args()
 

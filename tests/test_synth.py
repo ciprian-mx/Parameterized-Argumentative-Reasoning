@@ -73,14 +73,22 @@ def test_query_depth_handles_long_chains_and_cycles():
 
 def test_questions_axis_has_all_three_kinds():
     """Regression (Dec 3 dry run): duplicates were never generated, because the other fact
-    witnesses of official puzzles all state distractors, and only plain facts were eligible."""
-    import json
+    witnesses of official puzzles all state distractors, and only plain facts were eligible.
+    Always tests a lookalike-only fixture so the check does not depend on gitignored data/."""
     from collections import Counter
-    from argpart import PROJECT_ROOT
-    dev = PROJECT_ROOT / "data" / "splits" / "dev.jsonl"
-    if dev.exists():
-        rows = [json.loads(line) for line in open(dev, encoding="utf-8")]
-    else:
-        rows = [dict(ROW, id=f"train-{i:04d}") for i in range(30)]
+    from test_stress import HEAD
+    # Every non-queried fact witness states a lookalike distractor (capitalized non-witness)
+    lines = ["Witness Sophia says that Grayson is a spy",
+             "Witness Grayson says that the account was hacked",
+             "Witness Aria says that Sophia is a spy",
+             "Witness Aidan says that Yara is a spy",
+             "Witness Mia says that Aria is a spy",
+             "Witness Leo says that Zane is a spy"]
+    lookalike_row = {
+        "id": "train-lookalike",
+        "binary_prompt": HEAD + "\n".join(lines) + "\n\nFinal question: can we believe that the account was hacked?",
+        "multi_label_prompt": HEAD + "\n".join(lines) + "\n\nFinal question: which witnesses can be believed?",
+    }
+    rows = [dict(lookalike_row, id=f"train-{i:04d}") for i in range(30)]
     kinds = Counter(f for r in make_suite(rows, n=30, axes=("questions",))["questions"] for f in r["gold"]["flags"])
     assert kinds["q_duplicate"] and kinds["q_witness"] and kinds["q_wording"], kinds

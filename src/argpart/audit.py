@@ -33,11 +33,17 @@ NON_ATTACK = re.compile(
     r"unsure whether|, were\b|once believed|not anymore", re.I)
 # "X lied", "X's testimony is false", "nothing X said is true": an attack on the testimony
 # itself (D15), which needs no attack phrase.
-CONTENT_ATTACK = re.compile(r"\blie\b|\blied\b|\blying\b|\bliar\b|\bfalse\b|\buntrue\b|\btruth\b|made up|"
-                            r"fabricat|said is true", re.I)
+CONTENT_ATTACK = re.compile(
+    r"\b(?:is a lie|lied|not telling the truth|testimony is false|said is untrue|"
+    r"made up their testimony|nothing .+ said is true|account is fabricated)\b",
+    re.IGNORECASE,
+)
 RULE_PHRASE = re.compile(r"believable testimony that (?:they|he|she|it) (?:are|is) (.+?)\.(?:\s|$)", re.I)
-PRONOUN_START = re.compile(r"^((she|he|they|the same witness) also|(moreover|in addition|furthermore), "
-                           r"(she|he|they|the same person)|this \w+ also)\b", re.I)
+PRONOUN_START = re.compile(
+    r"^((she|he|they|the same (?:witness|source|expert|agent|informant)) also|"
+    r"(moreover|in addition|furthermore), (she|he|they|the same person)|this \w+ also)\b",
+    re.I,
+)
 
 
 def grounded_by_characteristic_function(args: list[str], attacks: list[tuple[str, str]]) -> set[str]:
@@ -78,15 +84,34 @@ def _edit_distance(a: str, b: str) -> int:
     return prev[-1]
 
 
+def _osa_distance(a: str, b: str) -> int:
+    """Optimal string alignment (Damerau-Levenshtein) distance: a single adjacent
+    transposition (stress.py typos) or single insertion/deletion/substitution (synth.py
+    typos) counts as 1 edit."""
+    la, lb = len(a), len(b)
+    d = [[0] * (lb + 1) for _ in range(la + 1)]
+    for i in range(la + 1):
+        d[i][0] = i
+    for j in range(lb + 1):
+        d[0][j] = j
+    for i in range(1, la + 1):
+        for j in range(1, lb + 1):
+            cost = 0 if a[i - 1] == b[j - 1] else 1
+            d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
+            if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+                d[i][j] = min(d[i][j], d[i - 2][j - 2] + 1)
+    return d[la][lb]
+
+
 def uses_phrase(sentence: str, phrase: str) -> bool:
-    """The rule's attack phrase, or a typo of it (noise axes: at most 2 edits), or a claim
-    that the witness lied (content attacks)."""
+    """The rule's attack phrase (whole-word), or a single typo of it (noise axes: at most
+    1 Damerau-Levenshtein edit), or a claim that the witness lied (content attacks)."""
     flat = " ".join(sentence.split()).lower()
     p = phrase.lower()
-    if p in flat or CONTENT_ATTACK.search(flat):
+    if re.search(rf"(?<![\w-]){re.escape(p)}(?![\w-])", flat) or CONTENT_ATTACK.search(flat):
         return True
     words, k = flat.split(), len(p.split())
-    return any(_edit_distance(" ".join(words[i:i + k]).strip(".,;:!?\"'"), p) <= 2
+    return any(_osa_distance(" ".join(words[i:i + k]).strip(".,;:!?\"'"), p) <= 1
                for i in range(len(words) - k + 1))
 
 
@@ -142,16 +167,33 @@ def audit_row(r: dict) -> list[str]:
         problems.append("SILENT_WITNESS")
     if speakers - set(w):
         problems.append("PHANTOM_SPEAKER")
-    # the question asks about the gold statement / witness (outside the testimonies)
-    if "stmt" in g:
-        rest = " ".join(r["binary_prompt"].split()).lower()
-        for _, u in sorted(utts, key=lambda x: -len(x[1])):
-            rest = rest.replace(" ".join(u.split()).lower(), " ")
-        if g["query_witness"]:
-            if not mentions(g["query_witness"], rest):
-                problems.append("QUESTION_NOT_ABOUT_GOLD_WITNESS")
-        elif " ".join(g["stmt"].split()).lower() not in rest:
+    # the question asks about the gold statement / witness (outside the testimonies),
+    # and every speaker in stmt_speakers actually uttered stmt
+    rest = " ".join(r["binary_prompt"].split()).lower()
+    for _, u in sorted(utts, key=lambda x: -len(x[1])):
+        rest = rest.replace(" ".join(u.split()).lower(), " ")
+    if g.get("query_witness"):
+        if not mentions(g["query_witness"], rest):
+            problems.append("QUESTION_NOT_ABOUT_GOLD_WITNESS")
+    elif "stmt" not in g:
+        problems.append("MISSING_GOLD_STMT")
+    else:
+        stmt_low = " ".join(g["stmt"].split()).lower()
+        if stmt_low not in rest:
             problems.append("QUESTION_NOT_ABOUT_GOLD_STATEMENT")
+        stmt_words = stmt_low.split()
+        for sp in g["stmt_speakers"]:
+            sp_utts = [" ".join(u.split()).lower() for s, u in utts if s and s.lower() == sp.lower()]
+            ok_sp = any(
+                stmt_low in u or (
+                    len(u.split()) >= len(stmt_words)
+                    and any(_osa_distance(" ".join(u.split()[j:j + len(stmt_words)]).strip(".,;:!?\"'"), stmt_low) <= 1
+                            for j in range(len(u.split()) - len(stmt_words) + 1))
+                )
+                for u in sp_utts
+            )
+            if not ok_sp:
+                problems.append(f"STMT_SPEAKER_DID_NOT_SAY_STMT {sp}")
     # synthetic suite: the graph written by the units equals the gold graph, and the
     # closed form (Steging's parity rule) gives the same answers as the solver
     if "kinds" in g:

@@ -47,6 +47,15 @@ def test_name_check_matches_whole_names_only(tmp_path):
     rows = [{"id": "t-1", "binary_prompt": "Witness Alice says that the car is red",
              "multi_label_prompt": "Witness O'Neil says that Alice is lying"}]
     rep = validate(write(tmp_path, "team_1.jsonl", [{"id": "t-1", "binary": "no",
-                                                     "multi_label": ["Al", "alice", "O'Neil", "Neil"]}]), rows)
+                                                     "multi_label": ["Al", "alice", "O'Neil", "Neil", "O"]}]), rows)
     warning = next(w for w in rep.warnings if "not found" in w)
-    assert "Al" in warning and "Neil" in warning and "alice" not in warning and "O'Neil" not in warning
+    assert "Al" in warning and "Neil" in warning and "'O'" in warning
+    assert "alice" not in warning and "O'Neil" not in warning
+    # whitespace-only id rejected; extra-space duplicate name warned
+    rep_ws = validate(write(tmp_path, "team_1.jsonl", [{"id": "   ", "binary": "no", "multi_label": []}]), rows)
+    assert any("non-empty string 'id'" in e for e in rep_ws.errors)
+    rows_sp = [{"id": "t-1", "binary_prompt": "Witness Ana Pop says that the car is red",
+                "multi_label_prompt": "Witness Ana Pop says that the car is red"}]
+    rep_dup = validate(write(tmp_path, "team_1.jsonl", [{"id": "t-1", "binary": "no",
+                                                         "multi_label": ["Ana Pop", "Ana  Pop"]}]), rows_sp)
+    assert any("repeated name" in w for w in rep_dup.warnings)

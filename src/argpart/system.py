@@ -38,12 +38,13 @@ from .llm_extract import (
 )
 from .pipeline import needs_llm, predict_row
 from .query import (
-    fallback_candidates,
+    MAX_FALLBACK_CHARS,
     llm_messages,
     llm_schema,
     match_query,
     parse_llm_line,
     same_statement_lines,
+    select_fallback_lines,
     witness_question,
 )
 from .solver import answer_binary, answer_multi_label
@@ -61,7 +62,7 @@ class SystemPrediction:
     id: str
     binary: str
     multi_label: list[str]
-    route: str                                    # "parser" | "llm"
+    route: str                                    # "parser" | "llm" | "none"
     flags: list[str] = field(default_factory=list)
     graph: dict | None = None                     # LLM route: witnesses + attacks (for analysis)
 
@@ -69,18 +70,25 @@ class SystemPrediction:
         return {"id": self.id, "binary": self.binary, "multi_label": self.multi_label}
 
 
-def _fallback_prediction(row: dict, reason: str) -> SystemPrediction:
+def _row_id(row: dict, idx: int | None = None) -> str:
+    if isinstance(row, dict) and "id" in row and row["id"] is not None:
+        return row["id"]
+    return f"<missing-id-{idx}>" if idx is not None else "<missing-id>"
+
+
+def _fallback_prediction(row: dict, reason: str, idx: int | None = None) -> SystemPrediction:
     """Answer for a puzzle whose processing raised: the parser's answer if it works,
     otherwise "no" and an empty list. Never raises."""
+    rid = _row_id(row, idx)
     try:
         p = predict_row(row)
-        return SystemPrediction(row["id"], p.binary, p.multi_label, "parser",
+        return SystemPrediction(rid, p.binary, p.multi_label, "parser",
                                 sorted(set(p.flags) | {"crash_fallback", reason}))
     except Exception:  # noqa: BLE001 - last resort, must not fail
-        return SystemPrediction(row["id"], FALLBACK_BINARY, [], "none", ["crash_fallback", reason])
+        return SystemPrediction(rid, FALLBACK_BINARY, [], "none", ["crash_fallback", reason])
 
 
-def _generate_isolated(engine: Engine, groups: list[tuple[str, list, list]]) -> tuple[dict, set]:
+def _generate_isolated(engine: Engine, groups: list[tuple[int, list, list]]) -> tuple[dict, set]:
     """Generate for every group (one group = one puzzle's chats) in one batch; if the
     batch raises, retry group by group. Returns ({key: texts}, keys that failed)."""
     groups = [g for g in groups if g[1]]
@@ -112,41 +120,43 @@ def _generate_isolated(engine: Engine, groups: list[tuple[str, list, list]]) -> 
 
 def _llm_predictions(rows: list[dict], engine: Engine, few_shot: bool = True,
                      align: bool = True) -> list[SystemPrediction]:
-    out: dict[str, SystemPrediction] = {}
+    out: dict[int, SystemPrediction] = {}
     # ---- stage 1: one extraction per distinct testimony line
     plans, groups = [], []
-    for row in rows:
+    for idx, row in enumerate(rows):
         try:
             seg_m, seg_b = segment(row["multi_label_prompt"]), segment(row["binary_prompt"])
-            known = row.get("witnesses") or None
+            raw_known = row.get("witnesses")
+            known = (list(dict.fromkeys(x for x in raw_known if isinstance(x, str)))
+                     if isinstance(raw_known, list) and raw_known else None) or None
             listed = known if known and len(known) <= MAX_LISTED_WITNESSES else None
             lines = list(dict.fromkeys(seg_m.testimonies + seg_b.testimonies))
-            rule = seg_m.rule[:MAX_RULE_CHARS]
+            rule = (seg_m.rule or seg_b.rule)[:MAX_RULE_CHARS]
             msgs = [build_messages(rule, listed, line[:MAX_TESTIMONY_CHARS], few_shot) for line in lines]
         except Exception:  # noqa: BLE001 - one bad puzzle must not stop the set
-            out[row["id"]] = _fallback_prediction(row, "segment_error")
+            out[idx] = _fallback_prediction(row, "segment_error", idx)
             continue
-        plans.append((row, seg_b, known, lines))
-        groups.append((row["id"], msgs, [json_schema()] * len(msgs)))
+        plans.append((idx, row, seg_b, known, lines))
+        groups.append((idx, msgs, [json_schema()] * len(msgs)))
     texts, failed = _generate_isolated(engine, groups)
 
     # ---- graphs, Task 2, and the query match
     staged, fallback = [], []
-    for row, seg_b, known, lines in plans:
-        if row["id"] in failed:
-            out[row["id"]] = _fallback_prediction(row, "generate_error")
+    for idx, row, seg_b, known, lines in plans:
+        if idx in failed:
+            out[idx] = _fallback_prediction(row, "generate_error", idx)
             continue
         try:
             raw = [parse_output(t, known, line if align else None)
-                   for t, line in zip(texts.get(row["id"], []), lines)]
+                   for t, line in zip(texts.get(idx, []), lines)]
             if known:
                 witnesses, results = list(known), raw
             else:
                 witnesses, results = snap_to_speakers(raw, lines)
             attacks, flags = assemble(results, witnesses)
             speaker_of = {line: r.speaker for line, r in zip(lines, results)}
-            st = dict(row=row, seg_b=seg_b, witnesses=witnesses, attacks=attacks, flags=flags,
-                      speaker_of=speaker_of, queried=[], candidates=[])
+            st = dict(idx=idx, row=row, seg_b=seg_b, witnesses=witnesses, attacks=attacks, flags=flags,
+                      speaker_of=speaker_of, queried=[], candidates=[], cand_lines=[])
             question, tests = seg_b.question, seg_b.testimonies
             if question is None:
                 st["flags"] = sorted(set(flags) | {"no_question"})
@@ -159,17 +169,19 @@ def _llm_predictions(rows: list[dict], engine: Engine, few_shot: bool = True,
                     st["queried"] = _speakers(same_statement_lines(match.line, tests), tests, speaker_of)
                 elif tests:
                     st["flags"] = sorted(set(flags) | {"query_uncertain"})
-                    st["candidates"] = fallback_candidates(question, tests)
+                    st["candidates"], st["cand_lines"] = select_fallback_lines(
+                        question, tests, max_chars=MAX_FALLBACK_CHARS
+                    )
                     fallback.append(len(staged))
             staged.append(st)
         except Exception:  # noqa: BLE001
-            out[row["id"]] = _fallback_prediction(row, "postprocess_error")
+            out[idx] = _fallback_prediction(row, "postprocess_error", idx)
 
-    # ---- stage 2: LLM fallback for uncertain query matches (top candidates only)
+    # ---- stage 2: LLM fallback for uncertain query matches (size-budgeted candidates)
     groups2 = []
     for k in fallback:
         st = staged[k]
-        cand_lines = [st["seg_b"].testimonies[i] for i in st["candidates"]]
+        cand_lines = st["cand_lines"]
         groups2.append((k, [llm_messages(st["seg_b"].question, cand_lines)], [llm_schema(len(cand_lines))]))
     texts2, failed2 = _generate_isolated(engine, groups2)
     for k in failed2:                                   # a failed fallback = query not found
@@ -183,7 +195,7 @@ def _llm_predictions(rows: list[dict], engine: Engine, few_shot: bool = True,
                                       st["speaker_of"])
 
     for st in staged:
-        row = st["row"]
+        idx, row = st["idx"], st["row"]
         try:
             flags = list(st["flags"])
             if not st["queried"]:
@@ -194,15 +206,15 @@ def _llm_predictions(rows: list[dict], engine: Engine, few_shot: bool = True,
                     flags.append("several_speakers")
                 answers = {answer_binary(st["witnesses"], st["attacks"], w) for w in st["queried"]}
                 binary = "yes" if "yes" in answers else "no"
-            out[row["id"]] = SystemPrediction(
-                id=row["id"], binary=binary,
+            out[idx] = SystemPrediction(
+                id=_row_id(row, idx), binary=binary,
                 multi_label=answer_multi_label(st["witnesses"], st["attacks"]),
                 route="llm", flags=sorted(set(flags)),
                 graph={"witnesses": st["witnesses"], "attacks": [list(a) for a in st["attacks"]],
                        "queried": st["queried"][0] if len(st["queried"]) == 1 else (st["queried"] or None)})
         except Exception:  # noqa: BLE001
-            out[row["id"]] = _fallback_prediction(row, "solver_error")
-    return [out[r["id"]] for r in rows]
+            out[idx] = _fallback_prediction(row, "solver_error", idx)
+    return [out[i] for i in range(len(rows))]
 
 
 def _speakers(idx: list[int], testimonies: list[str], speaker_of: dict) -> list[str]:
@@ -220,31 +232,33 @@ def predict(rows: list[dict], mode: str, engine: Engine | None = None,
         raise ValueError(f"mode must be one of {MODES}")
     if mode != "parser" and engine is None:
         raise ValueError(f"mode {mode!r} needs an engine")
-    preds: dict[str, SystemPrediction] = {}
-    parser_flags: dict[str, list[str]] = {}
-    to_llm = []
-    for row in rows:
+    preds: dict[int, SystemPrediction] = {}
+    parser_flags: dict[int, list[str]] = {}
+    to_llm_idx: list[int] = []
+    for idx, row in enumerate(rows):
         if mode == "llm":
-            to_llm.append(row)
+            to_llm_idx.append(idx)
             continue
         try:
             p = predict_row(row)
         except Exception:  # noqa: BLE001 - malformed puzzle: let the LLM route try it
             if mode == "parser":
-                preds[row["id"]] = _fallback_prediction(row, "parser_error")
+                preds[idx] = _fallback_prediction(row, "parser_error", idx)
                 continue
-            parser_flags[row["id"]] = ["parser_error"]
-            to_llm.append(row)
+            parser_flags[idx] = ["parser_error"]
+            to_llm_idx.append(idx)
             continue
         if mode == "parser" or not needs_llm(p.flags):
-            preds[row["id"]] = SystemPrediction(row["id"], p.binary, p.multi_label, "parser", p.flags)
+            preds[idx] = SystemPrediction(_row_id(row, idx), p.binary, p.multi_label, "parser", p.flags)
         else:
-            parser_flags[row["id"]] = p.flags   # why the parser handed this puzzle over
-            to_llm.append(row)
-    for p in _llm_predictions(to_llm, engine, few_shot, align) if to_llm else []:
-        p.flags = sorted(set(p.flags) | {f"parser:{f}" for f in parser_flags.get(p.id, [])})
-        preds[p.id] = p
-    return [preds[r["id"]] for r in rows]
+            parser_flags[idx] = p.flags   # why the parser handed this puzzle over
+            to_llm_idx.append(idx)
+    if to_llm_idx:
+        llm_out = _llm_predictions([rows[i] for i in to_llm_idx], engine, few_shot, align)
+        for idx, p in zip(to_llm_idx, llm_out):
+            p.flags = sorted(set(p.flags) | {f"parser:{f}" for f in parser_flags.get(idx, [])})
+            preds[idx] = p
+    return [preds[i] for i in range(len(rows))]
 
 
 def combine_hybrid(parser_preds: list[SystemPrediction],

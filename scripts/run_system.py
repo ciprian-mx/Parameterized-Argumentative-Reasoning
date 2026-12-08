@@ -34,7 +34,7 @@ def write_mode(out_dir: Path, rows: list[dict], preds, meta: dict) -> dict | Non
     with open(out_dir / "details.jsonl", "w", encoding="utf-8") as f:
         f.writelines(json.dumps({"id": p.id, "route": p.route, "flags": p.flags, "graph": p.graph},
                                ensure_ascii=False) + "\n" for p in preds)
-    if not rows or "binary" not in rows[0]:
+    if not rows or not ({"binary", "multi_label"} & set(rows[0])):
         return None
     scores = {**meta, "n": len(rows),
               "routes": dict(Counter(p.route for p in preds)),
@@ -87,7 +87,7 @@ def main():
         modes = ("parser", "llm", "hybrid") if args.mode == "all" else (args.mode,)
         preds = {}
         t0 = time.time()
-        if "parser" in modes or "hybrid" in modes:
+        if "parser" in modes or ("hybrid" in modes and "llm" in modes):
             preds["parser"] = predict(rows, "parser")
         if "llm" in modes:
             preds["llm"] = predict(rows, "llm", engine, few_shot=not args.no_few_shot, align=not args.no_align)
@@ -102,8 +102,9 @@ def main():
                             "seconds_all_modes": seconds})
             if s:
                 sc = s["scores"]
-                summary.append(f"{name:10s} {mode:7s} T1 macro-F1 {sc['task1']['macro_f1']:.3f}  "
-                               f"T2 strict {sc['task2']['strict_accuracy']:.3f}  routes {s['routes']}")
+                t1 = f"{sc['task1']['macro_f1']:.3f}" if "task1" in sc else "n/a"
+                t2 = f"{sc['task2']['strict_accuracy']:.3f}" if "task2" in sc else "n/a"
+                summary.append(f"{name:10s} {mode:7s} T1 macro-F1 {t1}  T2 strict {t2}  routes {s['routes']}")
                 print(summary[-1], flush=True)
     print("\n".join(summary))
 

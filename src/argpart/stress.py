@@ -33,7 +33,7 @@ import random
 import re
 from dataclasses import dataclass, field
 
-from .ood import Case, case_from_row
+from .ood import EXTRA_NAMES, Case, case_from_row
 from .solver import answer_multi_label, believed
 
 AXES = ("nonce", "multiline", "layout", "multitarget", "coref", "negation", "content",
@@ -91,7 +91,7 @@ def _cap(s: str) -> str:
     return s[:1].upper() + s[1:]
 
 
-PRONOUN_LINE = re.compile(r"^(she|he|they|the same witness) also", re.I)
+PRONOUN_LINE = re.compile(r"^(she|he|they|the same (?:witness|source|expert|agent|informant)) also", re.I)
 
 
 def _is_pronoun(s: str) -> bool:
@@ -191,12 +191,10 @@ def _reaches(src: str, dst: str, attacks: list[tuple[str, str]]) -> bool:
 
 
 def _fresh(rng, sp: SP, n: int) -> list[str]:
-    pool = ["Ambrose", "Beatrix", "Cosmin", "Dorian", "Esme", "Florin", "Gideon", "Hester", "Ignatius",
-            "Jolene", "Kasimir", "Leopold", "Mirela", "Nestor", "Octavia", "Petra", "Quentin", "Radu"]
     # not a witness, and not a name the text already uses (a distractor "Cosmin is a spy"
     # would turn into a real attack on the new witness)
     taken = set(sp.witnesses) | {x for _, u in sp.utts for x in re.findall(r"[A-Z][\w'-]*", u)}
-    return rng.sample([x for x in pool if x not in taken], n)
+    return rng.sample([x for x in EXTRA_NAMES if x not in taken], n)
 
 
 def t_nonce(sp: SP, rng) -> SP:
@@ -267,8 +265,18 @@ def t_negation(sp: SP, rng) -> SP:
 
 
 def t_content(sp: SP, rng) -> SP:
+    old = sp.phrase
     tgt = dict(sp.attacks)
-    sp.utts = [(w, rng.choice(CONTENT).format(s=f"Witness {w}", t=tgt[w]) if w in tgt else s) for w, s in sp.utts]
+    pat = re.compile(rf"\b(is|are|was|were|be) {re.escape(old)}(?![\w-])")
+    utts = []
+    for w, s in sp.utts:
+        if w in tgt:
+            utts.append((w, rng.choice(CONTENT).format(s=f"Witness {w}", t=tgt[w])))
+        elif not s.endswith(f" that {sp.stmt}"):
+            utts.append((w, pat.sub(lambda m: f"{m.group(1)} lying", s)))
+        else:
+            utts.append((w, s))
+    sp.utts = utts
     sp.phrase = "lying"
     return sp
 
@@ -330,9 +338,9 @@ def t_hardnames(sp: SP, rng) -> SP:
                 n = f"{w[0]}. {rng.choice('ABCDEFGHJKLMNPRSTW')}. {rng.choice(HARD_LAST)}"
             else:
                 n = f"{rng.choice(HARD_FIRST)} {rng.choice(HARD_LAST)}"
+            n = n.lower() if lower else n
             if n not in taken and not any(_nested(n, t) for t in taken):
                 break
-        n = n.lower() if lower else n
         taken.add(n)
         new[w] = n
     _rename(sp, new)
@@ -362,7 +370,12 @@ def t_vocabulary(sp: SP, rng) -> SP:
     sp.noun = rng.choice(NOUNS)
     cap = _cap(sp.noun[0])
     verb = rng.choice(["says", "claims", "reports"])
-    sp.utts = [(w, s.replace("Witness ", f"{cap} ", 1).replace(" says that ", f" {verb} that ", 1)) for w, s in sp.utts]
+    sp.utts = [
+        (w, s.replace("Witness ", f"{cap} ", 1)
+             .replace("The same witness ", f"The same {sp.noun[0]} ", 1)
+             .replace(" says that ", f" {verb} that ", 1))
+        for w, s in sp.utts
+    ]
     return sp
 
 

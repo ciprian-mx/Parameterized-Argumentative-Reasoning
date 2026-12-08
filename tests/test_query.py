@@ -82,3 +82,41 @@ def test_same_statement_lines():
     assert same_statement_lines(0, lines[:1] + ["Witness Eve denies that the milk is warm"]) == [0]
     assert same_statement_lines(1, ["Witness Eve denies that the milk is warm",
                                     "Witness Ivy doubts that the milk is warm"]) == [1]
+
+
+def test_witness_question_handles_word_names_possessives_and_do():
+    from argpart.query import witness_question
+    assert witness_question("Final question: should we trust Bob?", ["Trust", "Bob"]) == "Bob"
+    assert witness_question("Final question: can we believe witness Bob?", ["Can", "Bob"]) == "Bob"
+    assert witness_question("Final question: may we believe witness Ana?", ["May", "Ana"]) == "Ana"
+    assert witness_question("Final question: is Bob reliable?", ["Reliable", "Bob"]) == "Bob"
+    assert witness_question("Can we believe witness May?", ["Can", "May"]) == "May"
+    assert witness_question("Should we trust witness May?", ["Trust", "May"]) == "May"
+    assert witness_question("Final question: do we believe witness Bob?", ["Alice", "Bob"]) == "Bob"
+    assert witness_question("Final question: can we believe Bob's testimony?", ["Alice", "Bob"]) == "Bob"
+    assert witness_question("Final question: should we believe what Bob says?", ["Alice", "Bob"]) == "Bob"
+
+
+def test_match_query_never_breaks_full_coverage_ties_by_line_length():
+    # Different-length duplicate lines without "that" must NOT be confident on the shorter one alone
+    dup_reported = ['"The milk is warm," said Al', '"The milk is warm," said Mary Ann']
+    m = match_query("Final question: can we believe that the milk is warm?", dup_reported)
+    assert not m.confident and m.candidates == [0, 1]
+    # Short witness-name query hitting both speaker's long fact and attacker's short line
+    att_lines = ["Witness Bob says that the backup generator failed to start yesterday morning",
+                 "Witness Alice says that Bob is lying"]
+    m2 = match_query("Final question: do we believe witness Bob?", att_lines)
+    assert not m2.confident and m2.candidates == [0, 1]
+
+
+def test_select_fallback_lines_budgets_by_size_and_keeps_best():
+    from argpart.query import select_fallback_lines
+    lines = [f"Witness W{i} says that the box {i} is open" for i in range(300)]
+    lines[123] = "Witness Ana says that the milk is warm"
+    idx, chosen = select_fallback_lines("is it believable that the milk was warm?", lines, max_chars=500)
+    assert idx[0] == 123 and len(chosen) < len(lines)
+    assert sum(len(x) for x in chosen) <= 500
+    # A single best candidate longer than max_chars is still kept, truncated to max_chars
+    big = ["Witness Ana says that " + "warm " * 3000, "Witness Bob says that the car is red"]
+    idx2, chosen2 = select_fallback_lines("is it believable that the milk was warm?", big, max_chars=200)
+    assert idx2 == [0] and len(chosen2) == 1 and len(chosen2[0]) == 200

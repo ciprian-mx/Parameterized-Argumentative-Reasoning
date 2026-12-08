@@ -28,8 +28,8 @@ from collections import Counter
 from pathlib import Path
 
 from argpart import PROJECT_ROOT
-
 from argpart.audit import NON_ATTACK, audit_row, grounded_by_characteristic_function, mentions
+from argpart.data import load_jsonl
 
 
 def review(rows_by_axis: dict, path: Path, suite: str = "Stress suite") -> None:
@@ -74,7 +74,7 @@ def main():
     args = ap.parse_args()
     by_axis, total = {}, Counter()
     for f in sorted(Path(args.dir).glob("*.jsonl")):
-        rows = [json.loads(line) for line in open(f, encoding="utf-8")]
+        rows = load_jsonl(f)
         by_axis[f.stem] = rows
         kinds, examples = Counter(), []
         for r in rows:

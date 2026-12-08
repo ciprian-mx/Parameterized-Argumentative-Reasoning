@@ -78,17 +78,24 @@ def _flags(pz: Puzzle) -> list[str]:
     return out
 
 
+_FACT_WORD_RE = re.compile(r"[^\W\d_][\w'\u2019-]*")
+
+
 def _fact_mentions_witness(pz: Puzzle) -> bool:
-    """True if a fact names another witness as a whole word (case-sensitive).
+    """True if a non-attack line mentions any witness (case-insensitively, including
+    possessives like "Alice's" and self-mentions like "witness Alice is lying").
 
     In train, facts never mention witnesses, so this catches attacks the regex missed,
-    e.g. "Witness X says that witness Y is lying." or "... that Y is a liar".
+    e.g. "Witness X says that witness Y is lying.", "... that Y's testimony is false",
+    or "... that y is lying".
     """
-    names = set(pz.witnesses)
-    for w, s in pz.fact_lines:
-        # any letter may start a name: "Ștefan", "Łukasz", "Élodie" count too
-        if any(tok in names and tok != w for tok in re.findall(r"[^\W\d_][\w'-]*", s)):
-            return True
+    names_low = {n.lower() for n in pz.witnesses}
+    for _, s in pz.fact_lines:
+        for tok in _FACT_WORD_RE.findall(s):
+            low = tok.lower()
+            base = re.sub(r"['\u2019]s$", "", low)
+            if low in names_low or base in names_low:
+                return True
     return False
 
 
@@ -113,7 +120,7 @@ def predict_row(row: dict) -> Prediction:
     pm = parse_prompt(row["multi_label_prompt"])
     binary, fb = predict_binary(pb)
     multi, fm = predict_multi(pm)
-    flags = sorted(set(fb) | set(fm))
+    flags_set = set(fb) | set(fm)
     if set(pb.witnesses) != set(pm.witnesses):
-        flags.append("witness_set_differs")
-    return Prediction(id=row["id"], binary=binary, multi_label=multi, flags=flags)
+        flags_set.add("witness_set_differs")
+    return Prediction(id=row["id"], binary=binary, multi_label=multi, flags=sorted(flags_set))

@@ -104,11 +104,38 @@ def test_a_question_before_the_facts_does_not_end_them():
     assert pz.witnesses == ["Ann", "Bo"] and pz.attacks == [("Ann", "Bo")] and pz.queried == ["Bo"]
 
 
-def test_query_matching_falls_back_to_case_insensitive_and_keeps_every_speaker():
+def test_query_matching_is_case_insensitive_and_keeps_every_speaker():
     lines = ["Witness Ann says that the Door is locked", "Witness Bo says that the door is locked",
              "Witness Cy says that the door is locked"]
-    assert parse_prompt(make(lines, q="the door is locked")[0]).queried == ["Bo", "Cy"]
+    assert parse_prompt(make(lines, q="the door is locked")[0]).queried == ["Ann", "Bo", "Cy"]
     assert parse_prompt(make(lines[:1], q="the door is locked")[0]).queried == ["Ann"]
+
+
+def test_silent_parser_hazards_are_flagged_for_hybrid():
+    from argpart.pipeline import needs_llm
+    cases = [
+        # possessive content attack alongside a valid attack
+        ["Witness Charlie says that Bob is lying",
+         "Witness Bob says that Alice's testimony is false",
+         "Witness Alice says that the door is locked"],
+        # lowercase target alongside a valid attack
+        ["Witness Charlie says that Bob is lying",
+         "Witness Bob says that alice is lying",
+         "Witness Alice says that the door is locked"],
+        # non-standard self-attack alongside a valid attack
+        ["Witness Charlie says that Bob is lying",
+         "Witness Bob says that the door is locked",
+         "Witness Alice says that witness Alice is lying"],
+    ]
+    for lines in cases:
+        b, m = make(lines, q="the door is locked", phrase="lying")
+        p = predict_row({"id": "x", "binary_prompt": b, "multi_label_prompt": m})
+        assert "fact_mentions_witness" in p.flags and needs_llm(p.flags), lines
+    # flags remain sorted even when witness_set_differs fires
+    b, _ = make(["Witness Ann says that Bo is lying", "Witness Bo says that the door is locked"], phrase="lying")
+    _, m = make(["Witness Ann says that Cy is lying", "Witness Cy says that the door is locked"], phrase="lying")
+    p = predict_row({"id": "x", "binary_prompt": b, "multi_label_prompt": m})
+    assert "witness_set_differs" in p.flags and p.flags == sorted(p.flags)
 
 
 def test_no_witness_line_is_flagged():

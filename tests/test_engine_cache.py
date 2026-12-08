@@ -105,3 +105,37 @@ def test_an_answer_skipped_for_length_is_not_cached(tmp_path):
     assert eng.generate(chats("a", "toolong"), [{}, {}]) == expected
     assert eng.generate(chats("a", "toolong"), [{}, {}]) == expected
     assert inner.seen == ["a", "toolong", "toolong"]          # asked again, never read from the cache
+
+
+def test_too_long_handles_batch_encoding_and_missing_enable_thinking():
+    import argpart.engine as E
+
+    class BatchEncodingLike(dict):
+        pass
+
+    class TokBatch:
+        def apply_chat_template(self, m, **kw):
+            n = len(m[-1]["content"])
+            return BatchEncodingLike(input_ids=list(range(n)), attention_mask=[1] * n)
+
+    class TokNoThinking:
+        def apply_chat_template(self, m, tokenize=True, add_generation_prompt=True):
+            return list(range(len(m[-1]["content"])))
+
+    class TokBroken:
+        def apply_chat_template(self, m, **kw):
+            raise RuntimeError("broken tokenizer")
+
+    for tok in (TokBatch(), TokNoThinking(), TokBroken()):
+        eng = object.__new__(E.VLLMEngine)
+        eng.llm = type("L", (), {"get_tokenizer": lambda self: tok})()
+        eng.max_model_len, eng.max_tokens = 4096, 64
+        # 15000 chars -> 15000 tokens (or 5000 under //3 fallback), always > 4000
+        assert eng._too_long(chats("short", "x" * 15000)) == [False, True], type(tok).__name__
+
+
+def test_cached_engine_rejects_mismatched_schema_count(tmp_path):
+    import pytest
+    eng = CachedEngine(Counting(), tmp_path / "c.jsonl", "m")
+    with pytest.raises(ValueError):
+        eng.generate(chats("a", "b"), [{}])

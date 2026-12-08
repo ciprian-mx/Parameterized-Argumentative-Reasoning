@@ -102,7 +102,7 @@ def test_combine_hybrid_matches_predict_hybrid():
     online = predict(rows, "hybrid", Scripted())
 
     def full(p):
-        return (p.id, p.binary, p.multi_label, p.route, p.flags)
+        return (p.id, p.binary, p.multi_label, p.route, p.flags, p.graph)
     assert [full(p) for p in offline] == [full(p) for p in online]
 
 
@@ -160,12 +160,27 @@ def test_a_malformed_puzzle_does_not_stop_the_set():
 
 
 def test_query_fallback_on_a_huge_puzzle_shows_only_candidates():
+    from argpart.query import MAX_FALLBACK_CHARS
     lines = TRAIN_LINES + [f"Witness Extra{i} says that the box {i} is open" for i in range(600)]
     eng = Scripted(fallback_line=0, answers={**ANSWERS, **{f"Extra{i}": None for i in range(600)}})
     r = row(lines, question="is it believable that the milk was warm?")
     (p,) = predict([r], "llm", eng)
     assert "query_uncertain" in p.flags and p.binary == "yes"
-    assert eng.fallback_calls()[-1][-1]["content"].count("\n") < 60      # 40 candidates, not 604 lines
+    fb_text = eng.fallback_calls()[-1][-1]["content"]
+    assert len(fb_text) <= MAX_FALLBACK_CHARS + 300          # budgeted by size (~10,000 chars)
+    assert fb_text.count("\n") < len(lines)                  # far fewer than all 604 lines
+
+
+def test_query_fallback_truncates_single_oversized_candidate():
+    from argpart.query import MAX_FALLBACK_CHARS
+    big_fact = "Witness Ana says that the milk is warm " + ("details " * 2000)
+    lines = [big_fact, "Witness Bob says that Ana is lying"]
+    eng = Scripted(fallback_line=0, answers={"Ana": None, "Bob": "Ana"})
+    r = row(lines, question="is it believable that the milk was warm?")
+    (p,) = predict([r], "llm", eng)
+    fb_text = eng.fallback_calls()[-1][-1]["content"]
+    assert len(fb_text) <= MAX_FALLBACK_CHARS + 300
+    assert p.binary == "no" and p.graph["queried"] == "Ana"
 
 
 # --------------------------------------------------------------------------- robustness (audit, Dec 4)
@@ -282,3 +297,33 @@ def test_a_failed_fallback_or_a_short_answer_list_is_flagged_not_hidden():
     assert sorted(p.multi_label) == ["Ana", "Cy", "Dan"]          # Task 2 is unaffected
     (q,) = predict([row(TRAIN_LINES)], "llm", Short())
     assert "generate_error" in q.flags and q.route == "parser"     # the parser answers instead
+
+
+def test_known_witnesses_still_drops_hallucinated_speaker_not_in_line():
+    class Hallucinate(Scripted):
+        def generate(self, messages, schemas):
+            out = super().generate(messages, schemas)
+            # On Bob's line ("Witness Bob says that Ana is lying"), hallucinate speaker "Cy"
+            return [t.replace('"speaker": "Bob"', '"speaker": "Cy"') for t in out]
+
+    r = dict(row(TRAIN_LINES), witnesses=["Ana", "Bob", "Cy", "Dan"])
+    (p,) = predict([r], "llm", Hallucinate())
+    assert "speaker_not_in_line" in p.flags
+    assert ["Cy", "Ana"] not in p.graph["attacks"]
+
+
+def test_missing_id_and_duplicate_ids_and_empty_multi_rule():
+    # Missing "id" never crashes predict()
+    (p_bad,) = predict([{"binary_prompt": None, "multi_label_prompt": None}], "llm", Scripted())
+    assert "crash_fallback" in p_bad.flags and p_bad.route == "none"
+    # Duplicate IDs do not overwrite each other
+    r1 = row(TRAIN_LINES, rid="dup-id")
+    r2 = row(["Witness Ana says that the milk is warm", "Witness Bob says that Ana is lying"], rid="dup-id")
+    p1, p2 = predict([r1, r2], "parser")
+    assert p1.binary == "yes" and p2.binary == "no"
+    # Empty seg_m.rule falls back to seg_b.rule
+    r3 = row(TRAIN_LINES, rid="r3")
+    r3["multi_label_prompt"] = ""
+    eng = Scripted()
+    (p3,) = predict([r3], "llm", eng)
+    assert any("believable testimony" in m[-1]["content"] for m in eng.seen) and p3.binary == "yes"

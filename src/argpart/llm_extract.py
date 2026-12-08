@@ -19,7 +19,7 @@ import json
 import re
 from dataclasses import dataclass, field
 
-from .parser import TESTIMONY_RE, parse_prompt
+from .parser import IS_RE, TESTIMONY_RE, normalize_ws, parse_prompt
 
 SYSTEM_PROMPT = (
     "You read ONE testimony from a reasoning puzzle about witnesses. The rule of the "
@@ -52,14 +52,24 @@ FEW_SHOT = [
 # --------------------------------------------------------------------------- puzzle
 
 QUESTION_START = re.compile(r"^(final question|question)\b", re.IGNORECASE)
+Q_UNPREFIXED = re.compile(r"^(?:can|could|should|may|do|does|is|are|which|who)\b.+\?$", re.IGNORECASE)
 # Answer-format lines ("End your answer with: ...", "E.g. Answer: [...]"): never testimonies.
 FOOTER = re.compile(r"^(end your answer with\b|e\.g\.\s*answer\b)", re.IGNORECASE)
 # The rule sentence itself, and the lines that may continue it ("... Now consider the /
 # following facts:").
-RULE_CORE = re.compile(r"reasoning puzzle|should always be believed|believable testimony|^(the\s+)?rule\s*:",
-                       re.IGNORECASE)
+RULE_CORE = re.compile(
+    r"reasoning puzzle|should (?:always )?be believed|believable testimony|^(?:the\s+)?rule\s*:|"
+    r"\bunless\b.{0,80}\b(?:believ|credib|reliab|testimon|says|claims)\b",
+    re.IGNORECASE,
+)
 RULE_LINE = re.compile(RULE_CORE.pattern + r"|now consider|consider the following|following facts", re.IGNORECASE)
 RULE_LABEL = re.compile(r"^(the\s+)?rule\s*:\s*", re.IGNORECASE)
+_TESTIMONY_LIKE = re.compile(
+    r"^(?:witness|source|expert|agent|informant|observer|deponent|bystander|testifier)\s+\S+\s+"
+    r"(?:says|claims|states|reports|testified|denies|asks|wonders|doubts|disputes|asserts|declares|maintains)\b",
+    re.IGNORECASE,
+)
+_LIST_ITEM = re.compile(r"^(?:\d+\.\s+|[-*]\s+|\([a-z]+\)\s+|testimony\s+\d+:)", re.IGNORECASE)
 
 
 @dataclass
@@ -78,13 +88,13 @@ def segment(prompt: str) -> Segmented:
     """Split a puzzle into rule, testimony lines and question, wherever they are.
 
     Generic on purpose: it does not look for "Witness X says that". The question is the
-    first line beginning with "Question"/"Final question" (failing that, the last line
-    ending with '?'), anywhere in the prompt. The rule is the run of rule lines ("...
-    should always be believed unless there is believable testimony ... Now consider the
-    following facts:") in its paragraph, before or after the testimonies. Answer-format
-    lines and short headings ("Testimonies:") are dropped; every other line is a
-    testimony. On the official layout this gives exactly the header / lines / question
-    split of the first version.
+    first line beginning with "Question"/"Final question" (failing that, an unprefixed
+    question line, preferring a standalone paragraph, or finally the last line ending with
+    '?'), anywhere in the prompt. The rule is the run of rule lines in its paragraph,
+    before or after the testimonies, including wrapped continuations of a dedicated rule
+    paragraph. Answer-format lines and short headings ("Testimonies:") are dropped; every
+    other line is a testimony. On the official layout this gives exactly the header / lines
+    / question split of the first version.
     """
     lines, para, pid, blank = [], [], 0, False
     for raw in prompt.splitlines():
@@ -97,23 +107,43 @@ def segment(prompt: str) -> Segmented:
         blank = False
         lines.append(ln)
         para.append(pid)
+    para_sizes: dict[int, int] = {}
+    for p in para:
+        para_sizes[p] = para_sizes.get(p, 0) + 1
+
     q = next((i for i, ln in enumerate(lines) if QUESTION_START.match(ln)), None)
+    if q is None:
+        q = next((i for i in range(len(lines) - 1, -1, -1)
+                  if Q_UNPREFIXED.match(lines[i]) and para_sizes[para[i]] == 1), None)
+    if q is None:
+        q = next((i for i in range(len(lines) - 1, -1, -1) if Q_UNPREFIXED.match(lines[i])), None)
     if q is None:
         q = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].endswith("?")), None)
     skip = {i for i, ln in enumerate(lines) if FOOTER.match(ln)} | ({q} if q is not None else set())
 
-    r0 = next((i for i, ln in enumerate(lines) if i not in skip and RULE_CORE.search(ln)), None)
+    r0 = next((i for i, ln in enumerate(lines)
+               if i not in skip and RULE_CORE.search(ln) and not _TESTIMONY_LIKE.match(ln)), None)
+    if r0 is None:
+        r0 = next((i for i, ln in enumerate(lines) if i not in skip and RULE_CORE.search(ln)), None)
     if r0 is None:      # no recognisable rule: the header ends at the first line ending with ':'
         h_end = next((i for i, ln in enumerate(lines) if ln.endswith(":") and i not in skip), 0)
         rule_idx = set(range(h_end + 1)) - skip if lines else set()
     else:               # the run of rule lines around r0, inside its paragraph
-        a = b = r0
-        while a > 0 and para[a - 1] == para[r0] and (a - 1) not in skip and RULE_LINE.search(lines[a - 1]):
-            a -= 1
-        while b + 1 < len(lines) and para[b + 1] == para[r0] and (b + 1) not in skip \
-                and RULE_LINE.search(lines[b + 1]):
-            b += 1
-        rule_idx = set(range(a, b + 1))
+        p_lines = [i for i in range(len(lines)) if para[i] == para[r0] and i not in skip]
+        pure_rule_para = (
+            not any(_TESTIMONY_LIKE.match(lines[i]) or _LIST_ITEM.match(lines[i]) for i in p_lines)
+            and not any(lines[i].endswith(":") for i in p_lines[:-1])
+        )
+        if pure_rule_para:
+            rule_idx = set(p_lines)
+        else:
+            a = b = r0
+            while a > 0 and para[a - 1] == para[r0] and (a - 1) not in skip and RULE_LINE.search(lines[a - 1]):
+                a -= 1
+            while b + 1 < len(lines) and para[b + 1] == para[r0] and (b + 1) not in skip \
+                    and RULE_LINE.search(lines[b + 1]):
+                b += 1
+            rule_idx = set(range(a, b + 1))
     rule = " ".join(lines[i] for i in sorted(rule_idx))
     rule = RULE_LABEL.sub("", rule)
     testimonies = [ln for i, ln in enumerate(lines) if i not in skip and i not in rule_idx and not _intro(ln)]
@@ -191,22 +221,30 @@ NULL_NAMES = {"null", "none", "nobody", "no one", "n/a", "unknown"}
 ABBREVIATIONS = {"jr", "sr", "st", "dr", "mr", "mrs", "ms", "prof", "rev", "det"}
 
 
-def _keeps_period(token: str) -> bool:
+def _keeps_period(token: str, n_parts: int = 2) -> bool:
     t = token.rstrip(".")
-    return len(t) <= 1 or t.lower() in ABBREVIATIONS
+    if t.lower() in ABBREVIATIONS:
+        return True
+    # A single-letter initial keeps its period in multi-token names ("A. B."), not as a lone
+    # single-letter name at sentence end ('"Bob is lying," said A.').
+    return len(t) <= 1 and n_parts > 1
 
 
 def clean_name(name) -> str | None:
     """Whitespace-normalized name: no leading role noun ("witness Andrew" -> "Andrew"),
-    no trailing ',;:' and no sentence-final period ("Bob." -> "Bob"), but the period
-    of an initial or an abbreviation stays ("John Jr.", "A. B."). Not a string, or a
-    placeholder such as "null", -> None."""
+    no possessive "'s", no trailing ',;:' and no sentence-final period ("Bob." -> "Bob",
+    "A." -> "A"), while keeping the period of multi-token initials or abbreviations
+    ("John Jr.", "A. B."). Not a string, or a placeholder such as "null", -> None."""
     if not isinstance(name, str):
         return None
     n = " ".join(name.split())
     n = ROLE_PREFIX.sub("", n) or n
     n = n.strip(" ,;:")
-    while n.endswith(".") and n[:-1].split() and not _keeps_period(n.split()[-1]):
+    n = re.sub(r"(?<=[^\W\d_])['\u2019]s$", "", n)
+    while n.endswith(".") and n[:-1].split():
+        parts = n.split()
+        if _keeps_period(parts[-1], len(parts)):
+            break
         n = n[:-1].rstrip(" ,;:")
     if n.lower() in NULL_NAMES:
         return None
@@ -246,19 +284,22 @@ def align_to_line(name: str | None, line: str) -> str | None:
     best = None
     for k in {max(n - 1, 1), n, n + 1}:
         for i in range(len(spans) - k + 1):
-            cand = " ".join(line[spans[i][0]:spans[i + k - 1][1]].split())
-            d = _edit_distance(cand.lower(), name.lower())
-            key = (d, not cand[:1].isupper(), abs(k - n))
+            raw_cand = " ".join(line[spans[i][0]:spans[i + k - 1][1]].split())
+            cand = re.sub(r"(?<=[^\W\d_])['\u2019]s$", "", raw_cand)
+            cand_cmp = _with_period(cand, line)
+            d = _edit_distance(cand_cmp.lower(), name.lower())
+            key = (d, not cand_cmp[:1].isupper(), abs(k - n))
             if best is None or key < best[0]:
-                best = (key, cand)
+                best = (key, cand_cmp)
     if best is not None and best[0][0] <= max(1, len(name) // 4):
-        return _with_period(best[1], line)
+        return best[1]
     return name
 
 
 def _with_period(name: str, line: str) -> str:
     """"John Jr" in "Witness John Jr. says ..." -> "John Jr." (the name as written)."""
-    if name.endswith(".") or not _keeps_period(name.split()[-1]):
+    parts = name.split()
+    if not parts or name.endswith(".") or not _keeps_period(parts[-1], len(parts)):
         return name
     if re.search(rf"(?<![\w'\u2019-]){re.escape(name)}\.", line, re.IGNORECASE):
         return name + "."
@@ -316,6 +357,10 @@ def parse_output(text: str, witnesses: list[str] | None, line: str | None = None
         speaker = _snap(raw_speaker, witnesses)
         if speaker is None:
             flags.append("unknown_speaker")
+        elif line is not None and not _in_line(speaker, line):
+            # A witness list makes a hallucinated speaker look plausible, not true (D10).
+            flags.append("speaker_not_in_line")
+            return LineResult(None, None, flags)
         attacks = _snap(raw_attacks, witnesses)
         if raw_attacks is not None and attacks is None:
             flags.append("target_not_witness")   # e.g. "Yara is not reliable", Yara not a witness
@@ -331,9 +376,9 @@ def parse_output(text: str, witnesses: list[str] | None, line: str | None = None
 
 
 def _name_re(name: str) -> str:
-    # not inside a longer word, and not the tail of "O'Neil" / "D'Angelo"; a possessive
-    # after the name is fine ("In Bob's words, ...")
-    return rf"(?<![\w'\u2019-]){re.escape(name)}(?![\w-])"
+    # not inside a longer word, and not a piece of "O'Neil" / "D'Angelo"; a possessive
+    # "'s" after the name is fine ("In Bob's words, ...", "Bob's testimony")
+    return rf"(?<![\w'\u2019-]){re.escape(name)}(?![\w-])(?!['\u2019](?!s(?![\w-])))"
 
 
 def _in_line(name: str, line: str) -> bool:
@@ -388,18 +433,27 @@ def assemble(results: list[LineResult], witnesses: list[str]) -> tuple[list[tupl
 
 # --------------------------------------------------------------------------- gold
 
-def gold_lines(prompt: str) -> tuple[list[str], list[tuple[str, str | None]]]:
+def gold_lines(prompt: str) -> tuple[list[str], list[tuple[str | None, str | None]]]:
     """Witnesses and per-line (speaker, target) from the rule-based parser.
 
     On the training distribution the parser reproduces 100% of the gold answers, so
-    its graph is used as the reference for the extraction metrics.
+    its graph is used as the reference for the extraction metrics. Computes targets line
+    by line so repeated speakers with both a fact and an attack are labelled accurately.
     """
     pz = parse_prompt(prompt)
-    target_of = dict(pz.attacks)  # out-degree <= 1 in the PART data
+    names = set(pz.witnesses)
     seg = segment(prompt)
     gold = []
     for line in seg.testimonies:
         m = TESTIMONY_RE.match(line)
-        w = m.group("witness") if m else None
-        gold.append((w, target_of.get(w)))
+        if not m:
+            gold.append((None, None))
+            continue
+        w, s = m.group("witness"), normalize_ws(m.group("statement"))
+        im = IS_RE.match(s)
+        tgt = (im.group("target")
+               if im and pz.attack_phrase is not None
+               and im.group("target") in names and im.group("rest") == pz.attack_phrase
+               else None)
+        gold.append((w, tgt))
     return pz.witnesses, gold

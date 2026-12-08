@@ -4,9 +4,11 @@
 For every axis and mode:
   * Task 1 macro-F1 (95% bootstrap interval), Task 2 strict accuracy and, for the LLM route,
     exact graphs (95% Wilson intervals), on both suites;
-  * a verdict: both suites pass (>= --threshold on both tasks) -> robust; both fail -> a real
-    weakness, to fix first; only one passes -> read the failures before trusting either
-    (a gold bug, a difficulty gap, or a weakness tied to one wording);
+  * a two-part verdict reporting (a) whether each suite passes (>= --threshold on both tasks)
+    and (b) whether the two suites agree (95% confidence intervals overlap on both tasks):
+    both pass -> robust (with "(suites disagree)" if CIs do not overlap); both fail ->
+    weakness (with "; suites disagree" if CIs do not overlap); only one passes -> borderline
+    if CIs overlap, or suites disagree otherwise;
   * paired test on the synthetic suite: each varied puzzle against its plain twin (same graph,
     official template); McNemar exact test on Task 2 = the effect of the axis alone;
   * difficulty of both suites (witnesses, depth of the queried witness, P(yes)).
@@ -90,13 +92,15 @@ def results(run: Path, set_name: str, gold_path: Path, mode: str) -> dict | None
         exact = None
         if gr is not None:
             exact = (names(gr["witnesses"]) == names(g["gold"]["witnesses"]) and
-                     {(a.lower(), t.lower()) for a, t in gr["attacks"]} ==
-                     {(a.lower(), t.lower()) for a, t in g["gold"]["attacks"]})
+                     {(" ".join(a.split()).lower(), " ".join(t.split()).lower()) for a, t in gr["attacks"]} ==
+                     {(" ".join(a.split()).lower(), " ".join(t.split()).lower()) for a, t in g["gold"]["attacks"]})
         pred_names = names(p.get("multi_label"))
         per[i] = {"t1": _norm_label(p.get("binary")) == _norm_label(g["binary"]),
                   "t2": pred_names is not None and pred_names == names(g["multi_label"]),
                   "exact": exact, "gold_bin": g["binary"], "pred_bin": p.get("binary")}
     ids = list(per)
+    if not ids:
+        return None
     gb, pb = [per[i]["gold_bin"] for i in ids], [per[i]["pred_bin"] for i in ids]
     k2 = sum(per[i]["t2"] for i in ids)
     ex = [per[i]["exact"] for i in ids if per[i]["exact"] is not None]
@@ -121,17 +125,20 @@ def fmt(x, ci=None) -> str:
 
 
 def verdict(a: dict | None, b: dict | None, thr: float) -> str:
+    """Report pass/fail of each suite and whether the two suites agree (CI overlap on both tasks)."""
     if a is None or b is None:
         return "missing run"
     pa, pb = a["t1"] >= thr and a["t2"] >= thr, b["t1"] >= thr and b["t2"] >= thr
-    if pa and pb:
-        return "robust"
-    if not pa and not pb:
-        return "**weakness (both suites)**"
     def overlap(x, y):
         return x[0] <= y[1] and y[0] <= x[1]
-    both = overlap(a["t1_ci"], b["t1_ci"]) and overlap(a["t2_ci"], b["t2_ci"])
-    return "borderline: read the failures" if both else "**suites disagree: read the failures**"
+    agree = overlap(a["t1_ci"], b["t1_ci"]) and overlap(a["t2_ci"], b["t2_ci"])
+    if pa and pb:
+        return "robust" if agree else "robust (suites disagree)"
+    if not pa and not pb:
+        return "**weakness (both suites)**" if agree else "**weakness (both suites); suites disagree**"
+    who = "stress passes, synth fails" if pa else "synth passes, stress fails"
+    return (f"borderline ({who}): read the failures" if agree
+            else f"**suites disagree ({who}): read the failures**")
 
 
 def main():

@@ -178,7 +178,5 @@ Weaknesses seen only in the synthetic suite (other wordings of the same conventi
 
 | System | Set | Status |
 |---|---|---|
-| direct LLM, zero-shot | dev | Nov 30 |
-| direct LLM, chain-of-thought | dev | Nov 30 |
-| parser + solver | OOD dev sets | after the generator (A5) |
-| LLM extractor + solver | dev + OOD dev sets | A4 |
+| direct LLM, zero-shot | dev | pending |
+| direct LLM, chain-of-thought | dev | pending |

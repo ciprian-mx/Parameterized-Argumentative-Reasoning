@@ -170,3 +170,78 @@ def test_align_keeps_periods_and_apostrophes_of_the_name_as_written():
     # a possessive is still a mention of the name
     r = parse_output('{"speaker": "Ana", "attacks": "Bob"}', None, "Witness Ana says that Bob's story is a lie")
     assert (r.speaker, r.attacks) == ("Ana", "Bob")
+
+
+def test_align_and_boundary_audit_review_fixes():
+    from argpart.llm_extract import _in_line, align_to_line, clean_name
+    # single-letter witness at sentence end is not mutated to "A."
+    assert align_to_line("A", '"Bob is lying," said A.') == "A"
+    assert clean_name("A.") == "A"
+    # "O" must not match inside "O'Neil", while possessives still align cleanly without "'s"
+    assert not _in_line("O", "Witness O'Neil says that Bob is lying")
+    assert align_to_line("Janiyah", "Witness Bob says that Janiah's testimony is false") == "Janiah"
+    assert align_to_line("Christophers", "Witness Bob says that Christopher's testimony is false") == "Christopher"
+    assert clean_name("Skya's") == "Skya"
+    # misspelled name with a trailing-period abbreviation still aligns
+    assert align_to_line("Jon Jr.", "Witness John Jr. says that Bob is lying") == "John Jr."
+
+
+def test_parse_output_drops_hallucinated_speaker_even_with_witness_list():
+    r = parse_output('{"speaker": "Charlie", "attacks": "Bob"}', ["Ana", "Bob", "Charlie"],
+                     "Witness Ana says that Bob is lying")
+    assert (r.speaker, r.attacks) == (None, None) and "speaker_not_in_line" in r.flags
+
+
+def test_segment_wrapped_custom_rules_and_decoy_questions():
+    wrapped = (
+        "The following is a reasoning puzzle. Witnesses should always be believed\n"
+        "unless someone credible claims that they are a spy.\n\n"
+        "Witness Alice says that Bob is a spy\n"
+        "Witness Bob says that the door is locked\n\n"
+        "Final question: can we believe that the door is locked?"
+    )
+    sw = segment(wrapped)
+    assert "a spy." in sw.rule and len(sw.testimonies) == 2
+
+    custom_after = (
+        "Consider the statements:\n\n"
+        "Agent Alice says that Bob is a spy\n"
+        "Agent Bob says that the door is locked\n\n"
+        "Trust every agent unless a reliable agent says they are a spy.\n\n"
+        "Final question: can we believe that the door is locked?"
+    )
+    sa = segment(custom_after)
+    assert "a spy." in sa.rule and len(sa.testimonies) == 2
+
+    collision = (
+        "Trust every agent unless a reliable agent says they are a spy.\n\n"
+        "Agent Alice says that Bob solved the reasoning puzzle\n"
+        "Agent Bob says that Alice is a spy\n\n"
+        "Final question: can we believe that Bob solved the reasoning puzzle?"
+    )
+    sc = segment(collision)
+    assert "unless a reliable agent" in sc.rule and len(sc.testimonies) == 2
+
+    decoy_q = (
+        "The following is a reasoning puzzle. Witnesses should always be believed unless there is believable testimony that they are lying.\n\n"
+        "Can we believe that the door is locked?\n\n"
+        "The facts are:\n"
+        "Witness Alice says that the door is locked\n"
+        "Witness Bob asks whether Alice is lying?"
+    )
+    sd = segment(decoy_q)
+    assert sd.question == "Can we believe that the door is locked?" and len(sd.testimonies) == 2
+
+
+def test_gold_lines_handles_repeated_speakers():
+    prompt = (
+        "The following is a reasoning puzzle. Witnesses should always be believed\n"
+        "unless there is believable testimony that they are lying. Now consider the\nfollowing facts:\n\n"
+        "Witness Ann says that the sky is blue\n"
+        "Witness Ann says that Bob is lying\n"
+        "Witness Bob says that the door is locked\n\n"
+        "Final question: which witnesses can be believed?"
+    )
+    witnesses, gold = gold_lines(prompt)
+    assert witnesses == ["Ann", "Bob"]
+    assert gold == [("Ann", None), ("Ann", "Bob"), ("Bob", None)]

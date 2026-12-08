@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from argpart import PROJECT_ROOT
 from argpart.evaluate import load_jsonl
 from argpart.metadata import graph_metadata
 from argpart.parser import normalize_ws, parse_prompt
@@ -98,8 +99,8 @@ def md_counts(series: pd.Series, top: int = 20) -> str:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--data", default="data/raw/train.jsonl")
-    ap.add_argument("--out", default="runs/data_analysis")
+    ap.add_argument("--data", default=str(PROJECT_ROOT / "data" / "raw" / "train.jsonl"))
+    ap.add_argument("--out", default=str(PROJECT_ROOT / "runs" / "data_analysis"))
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

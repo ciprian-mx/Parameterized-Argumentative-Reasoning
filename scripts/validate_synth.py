@@ -18,13 +18,13 @@ import statistics
 from pathlib import Path
 
 from argpart import PROJECT_ROOT
-from argpart.data import load_dev
+from argpart.data import load_dev, load_jsonl
 from argpart.pipeline import predict_row
 from argpart.synth import SEED, make_suite, query_depth
 
 
 def load(path: Path) -> list[dict]:
-    return [json.loads(line) for line in open(path, encoding="utf-8")]
+    return load_jsonl(path)
 
 
 def describe(rows: list[dict]) -> str:
@@ -55,7 +55,8 @@ def main():
         flagged += bool(p.flags)
     print(f"1. calibration on {len(base)} base graphs: parser T1 {ok1}/{len(base)}, T2 {ok2}/{len(base)}, "
           f"flagged {flagged}")
-    assert ok1 == ok2 == len(base) and flagged == 0, "the plain template differs from the official one"
+    if not (ok1 == ok2 == len(base) and flagged == 0):
+        raise ValueError("the plain template differs from the official one")
 
     # 2. twins
     n_pairs = same_t2 = same_t1 = 0
@@ -71,13 +72,14 @@ def main():
             same_t1 += r["binary"] == t["binary"]
     print(f"2. twins: {n_pairs} pairs, same Task 2 gold {same_t2}, same Task 1 gold {same_t1} "
           f"(Task 1 may differ only where the question asks about a witness)")
-    assert same_t2 == n_pairs, "a twin does not have the same graph"
+    if same_t2 != n_pairs:
+        raise ValueError("a twin does not have the same graph")
 
     # 3. determinism
     fresh = make_suite(load_dev(), n=args.n, seed=SEED)
     for name, rows in fresh.items():
-        assert json.loads(json.dumps(rows, ensure_ascii=False)) == synth[name], \
-            f"{name}: a fresh rebuild differs from data/synth"
+        if json.loads(json.dumps(rows, ensure_ascii=False)) != synth[name]:
+            raise ValueError(f"{name}: a fresh rebuild differs from data/synth")
     print(f"3. determinism: a fresh rebuild equals the {len(fresh)} files on disk")
 
     # 4. difficulty next to the stress suite

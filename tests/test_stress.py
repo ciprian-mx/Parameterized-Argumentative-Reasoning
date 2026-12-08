@@ -59,3 +59,23 @@ def test_pronoun_sentences_stay_with_their_speaker():
                         seen += 1
                         assert k > 0 and utts[order[k - 1]][0] == sp, (axis, r["id"], okey)
     assert seen > 50
+
+
+def test_huge_case_and_generator_hygiene():
+    import random
+    from argpart.stress import huge_case, t_content, t_vocabulary
+    names = [f"Name{i} Smith" for i in range(1050)]
+    facts = [f"the door {i} was locked" for i in range(30)]
+    c = huge_case(random.Random(0), names, facts, ["lying"])
+    assert 500 <= len(c.witnesses) <= 1000
+    # t_content updates lookalike distractors to the new rule phrase "lying"
+    r_look = dict(ROW)
+    r_look["binary_prompt"] = r_look["binary_prompt"].replace("the car is red", "Yara is a spy")
+    r_look["multi_label_prompt"] = r_look["multi_label_prompt"].replace("the car is red", "Yara is a spy")
+    sp_c = t_content(base(case_from_row(r_look)), random.Random(0))
+    assert any("Yara is lying" in u for _, u in sp_c.utts)
+    # t_vocabulary updates "The same witness" in coref sentences to match the puzzle noun
+    sp_v = base(case_from_row(ROW))
+    sp_v.utts.append(("Sophia", "The same witness also says that Grayson is a spy"))
+    sp_v = t_vocabulary(sp_v, random.Random(0))
+    assert not any("The same witness" in u for _, u in sp_v.utts)

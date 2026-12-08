@@ -32,10 +32,14 @@ def main():
         for r in rows:
             g = r["gold"]
             text = (r["binary_prompt"] + r["multi_label_prompt"]).lower()
-            assert all(w.lower() in text for w in g["witnesses"]), r["id"]
-            assert r["multi_label"] == answer_multi_label(g["witnesses"], [tuple(a) for a in g["attacks"]])
-            assert r["binary"] in ("yes", "no")
-            assert axis in ("plain", "huge") or g["twin"] in plain_ids, r["id"]
+            if not all(w.lower() in text for w in g["witnesses"]):
+                raise ValueError(f"{r['id']}: missing witness in prompt text")
+            if r["multi_label"] != answer_multi_label(g["witnesses"], [tuple(a) for a in g["attacks"]]):
+                raise ValueError(f"{r['id']}: multi_label disagrees with solver")
+            if r["binary"] not in ("yes", "no"):
+                raise ValueError(f"{r['id']}: invalid binary answer {r['binary']!r}")
+            if axis not in ("plain", "huge") and g["twin"] not in plain_ids:
+                raise ValueError(f"{r['id']}: missing plain twin {g['twin']!r}")
         with open(out / f"{axis}.jsonl", "w", encoding="utf-8") as f:
             for r in rows:
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")

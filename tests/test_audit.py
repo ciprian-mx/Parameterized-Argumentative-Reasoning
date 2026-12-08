@@ -118,3 +118,26 @@ def test_a_question_about_another_statement_or_witness_is_caught():
     g = r["gold"]
     g["query_witness"] = next(w for w in g["witnesses"] if w != g["query_witness"])
     assert "QUESTION_NOT_ABOUT_GOLD_WITNESS" in audit_row(r)
+
+
+def test_uses_phrase_rejects_unrelated_words_and_bare_truth():
+    from argpart.audit import uses_phrase
+    assert not uses_phrase("Alice is quoted as saying that Bob is a fraud", "lying")
+    assert not uses_phrase("Alice says that the truth about Bob is a fraud", "trevulous")
+    assert uses_phrase("Witness Alice says that Bob is liyng", "lying")        # 1 transposition typo
+    assert uses_phrase("Witness Alice says that Bob is lyng", "lying")         # 1 deletion typo
+    assert uses_phrase("Witness Alice says that Bob's account is fabricated", "lying")
+
+
+def test_wrong_stmt_speaker_and_missing_gold_stmt_are_caught():
+    r = copy.deepcopy(_coref_puzzle())
+    g = r["gold"]
+    other = next(w for w in g["witnesses"] if w not in g["stmt_speakers"])
+    g["stmt_speakers"] = [other]
+    ext = grounded_by_characteristic_function(g["witnesses"], [tuple(a) for a in g["attacks"]])
+    r["binary"] = "yes" if other in ext else "no"
+    assert any(p.startswith("STMT_SPEAKER_DID_NOT_SAY_STMT") for p in audit_row(r))
+
+    r2 = copy.deepcopy(_coref_puzzle())
+    del r2["gold"]["stmt"]
+    assert "MISSING_GOLD_STMT" in audit_row(r2)

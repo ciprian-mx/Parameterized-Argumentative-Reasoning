@@ -8,6 +8,7 @@ import json
 import re
 from pathlib import Path
 
+from argpart import PROJECT_ROOT
 from argpart.evaluate import evaluate, load_jsonl
 
 WITNESS_RE = re.compile(r"Witness ([A-Z][\w'\-]*) says")
@@ -19,8 +20,8 @@ def witnesses(prompt: str) -> list[str]:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--data", default="data/raw/train.jsonl")
-    ap.add_argument("--out", default="runs/baseline_trivial")
+    ap.add_argument("--data", default=str(PROJECT_ROOT / "data" / "raw" / "train.jsonl"))
+    ap.add_argument("--out", default=str(PROJECT_ROOT / "runs" / "baseline_trivial"))
     args = ap.parse_args()
 
     rows = load_jsonl(args.data)

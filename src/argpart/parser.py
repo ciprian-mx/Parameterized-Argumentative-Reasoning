@@ -108,8 +108,6 @@ def parse_prompt(prompt: str) -> Puzzle:
     if kind == "binary":
         q = normalize_ws(BINARY_Q_RE.search(flat).group("statement"))
         pz.question = q
-        for same in (lambda a, b: a == b, lambda a, b: a.lower() == b.lower()):
-            pz.queried = list(dict.fromkeys(w for w, st in pz.testimonies if same(st, q)))
-            if pz.queried:
-                break
+        q_low = q.lower()
+        pz.queried = list(dict.fromkeys(w for w, st in pz.testimonies if st.lower() == q_low))
     return pz

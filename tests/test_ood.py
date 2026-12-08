@@ -31,3 +31,14 @@ def test_axes_change_the_surface():
     names = make_axis("names", [ROW], n=1)[0]
     assert set(names["gold"]["witnesses"]).isdisjoint({"Sophia", "Grayson", "Aria", "Aidan"}) or \
         any(" " in w for w in names["gold"]["witnesses"])
+
+
+def test_large_case_builds_valid_graph():
+    import random
+    from argpart.ood import large_case
+    names = [f"Witness{i}" for i in range(160)]
+    facts = [f"the item {i} was moved" for i in range(20)]
+    c = large_case(random.Random(0), names, facts, ["lying"])
+    assert 80 <= len(c.witnesses) <= 150
+    ins = grounded_by_characteristic_function(c.witnesses, c.attacks)
+    assert c.queried in c.facts and len(ins) > 0

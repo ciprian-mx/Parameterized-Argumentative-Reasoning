@@ -63,41 +63,67 @@ def match_query(question: str, testimonies: list[str]) -> QueryMatch:
         lt = set(tokens(line))
         inter = len(s & lt)
         scored.append((inter / len(s), inter / max(len(lt), 1), i))
+    full = [i for p, _, i in scored if p == 1.0]
     best = max(scored)
+    if len(full) > 1:
+        # Multiple testimonies contain every query token (e.g. duplicate statements with
+        # different name lengths, or a short witness-name query hitting both speaker and
+        # attacker): never break a p == 1.0 tie by line length for confidence.
+        return QueryMatch(None, 1.0, False, full)
     tied = [i for p, r, i in scored if (p, r) == best[:2]]
-    confident = best[0] == 1.0 and len(tied) == 1
-    return QueryMatch(best[2] if len(tied) == 1 else None, best[0], confident, tied)
+    confident = len(full) == 1 and len(s) >= 2
+    return QueryMatch(full[0] if confident else (best[2] if len(tied) == 1 else None),
+                      best[0], confident, tied)
 
 
 # --------------------------------------------------------------------------- other question shapes
 
 # Words a question about a witness may contain besides the name.
 WITNESS_QUESTION_WORDS = {
-    "final", "question", "can", "could", "should", "may", "must", "we", "you", "one", "i", "it", "is",
-    "are", "be", "to", "the", "a", "believe", "believed", "believable", "trust", "trusted",
-    "trustworthy", "credible", "reliable", "accept", "accepted", "still", "really",
+    "final", "question", "can", "could", "should", "may", "must", "do", "does", "will", "would",
+    "we", "you", "one", "i", "it", "is", "are", "be", "to", "the", "a", "what", "says", "said",
+    "believe", "believed", "believable", "trust", "trusted", "trustworthy", "credible", "reliable",
+    "accept", "accepted", "still", "really", "testimony", "statement", "claim", "word", "words",
+    "truth", "truthful", "honest",
     "witness", "witnesses", "source", "sources", "expert", "experts", "agent", "agents", "informant",
     "informants", "observer", "observers", "deponent", "deponents", "bystander", "bystanders",
     "testifier", "testifiers",
 }
 
+_ROLE_BEFORE_RE = re.compile(
+    r"\b(?:witness|source|expert|agent|informant|observer|deponent|bystander|testifier)\s+$",
+    re.IGNORECASE,
+)
+
 
 def _name_pattern(name: str) -> re.Pattern:
-    return re.compile(rf"(?<![\w'\u2019-]){re.escape(name)}(?![\w-])", re.IGNORECASE)
+    # Allow possessive "'s" after a name, but do not match "O" inside "O'Neil" or "D" inside "D'Angelo".
+    return re.compile(rf"(?<![\w'\u2019-]){re.escape(name)}(?![\w-])(?!['\u2019](?!s(?![\w-])))", re.IGNORECASE)
 
 
 def witness_question(question: str, witnesses: list[str]) -> str | None:
     """The witness a question asks about ("can we believe witness Bob?", "is witness
-    Bob to be believed?"), or None if the question asks about a statement."""
+    Bob to be believed?", "can we believe Bob's testimony?"), or None if the question
+    asks about a statement."""
     q = QUESTION_PREFIX.sub("", (question or "").strip()).split("?")[0]
     if re.search(r"\bthat\b", q, re.IGNORECASE):
         return None                       # "... believe that <statement>"
+    hits: list[tuple[int, bool, bool, int, int, str]] = []
     for name in sorted(witnesses, key=len, reverse=True):   # "Ana Pop" before "Ana"
         pat = _name_pattern(name)
-        if pat.search(q):
-            rest = set(tokens(pat.sub(" ", q)))
-            return name if rest <= WITNESS_QUESTION_WORDS else None
-    return None
+        is_word = int(name.lower() in WITNESS_QUESTION_WORDS)
+        for m in pat.finditer(q):
+            after = re.sub(r"^['\u2019]s(?![\w-])", "", q[m.end():], flags=re.IGNORECASE)
+            rest = set(tokens(q[:m.start()] + " " + after))
+            if rest <= WITNESS_QUESTION_WORDS:
+                preceded_by_role = _ROLE_BEFORE_RE.search(q[:m.start()]) is not None
+                mid_cap = m.start() > 0 and m.group(0)[:1].isupper()
+                # Prefer non-scaffold names over scaffold word-names ("Bob" over "Trust"),
+                # then role-preceded ("witness May"), then mid-sentence capitalized proper nouns,
+                # then longest name (or rightmost occurrence for scaffold words like "Can"/"May").
+                pos_or_len = -len(name) if not is_word else -m.start()
+                hits.append((is_word, not preceded_by_role, not mid_cap, pos_or_len, -len(name), name))
+    return min(hits)[5] if hits else None
 
 
 # The part of a testimony before "that" that turns it into something else than an
@@ -141,18 +167,47 @@ FALLBACK_SYSTEM = (
 )
 
 
-FALLBACK_K = 40   # candidates shown to the LLM: keeps the prompt short on huge puzzles
+FALLBACK_K = 40            # default for fixed-count callers / tests
+MAX_FALLBACK_CHARS = 10000  # size budget for Stage 2 (~2.5k tokens, safely inside 4,096)
 
 
-def fallback_candidates(question: str, testimonies: list[str], k: int = FALLBACK_K) -> list[int]:
-    """Indices of the k testimonies most similar to the question, best first."""
+def fallback_candidates(question: str, testimonies: list[str], k: int | None = FALLBACK_K) -> list[int]:
+    """Indices of the most similar testimonies to the question, best first (top `k`, or all if k is None)."""
     s = set(tokens(queried_statement(question)))
     scored = []
     for i, line in enumerate(testimonies):
         lt = set(tokens(line))
         inter = len(s & lt)
         scored.append((-(inter / max(len(s), 1)), -(inter / max(len(lt), 1)), i))
-    return [i for _, _, i in sorted(scored)[:k]]
+    ranked = [i for _, _, i in sorted(scored)]
+    return ranked if k is None else ranked[:k]
+
+
+def select_fallback_lines(question: str, testimonies: list[str],
+                          max_chars: int = MAX_FALLBACK_CHARS) -> tuple[list[int], list[str]]:
+    """Select testimonies best-first until `max_chars` is reached (limiting by size, not count).
+
+    Always keeps at least the best candidate, truncating it if it exceeds `max_chars` on its own.
+    """
+    ranked = fallback_candidates(question, testimonies, k=None)
+    if not ranked:
+        return [], []
+    chosen_idx, chosen_lines, used = [], [], 0
+    for i in ranked:
+        line = testimonies[i]
+        if not chosen_lines:
+            snippet = line[:max_chars]
+            chosen_idx.append(i)
+            chosen_lines.append(snippet)
+            used += len(snippet)
+            continue
+        cost = len(line) + len(f"{len(chosen_lines)}. \n")
+        if used + cost > max_chars:
+            break
+        chosen_idx.append(i)
+        chosen_lines.append(line)
+        used += cost
+    return chosen_idx, chosen_lines
 
 
 def llm_messages(question: str, testimonies: list[str]) -> list[dict]:
@@ -172,7 +227,7 @@ def llm_schema(n_lines: int) -> dict:
 
 def parse_llm_line(text: str, n_lines: int) -> int | None:
     text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.DOTALL)
-    m = re.search(r"\{.*\}", text, re.DOTALL)
+    m = re.search(r"\{[^{}]*\}", text)
     try:
         line = json.loads(m.group(0))["line"] if m else None
     except (json.JSONDecodeError, KeyError, TypeError):
