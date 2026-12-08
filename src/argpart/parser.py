@@ -1,22 +1,15 @@
-"""Rule-based parser for PART prompts (v0, built on the training distribution).
+"""Rule-based reference & verification parser for PART prompts.
 
-Observed prompt layout (train):
-    The following is a reasoning puzzle. Witnesses should always be believed
-    unless there is believable testimony that they are <ATTACK PHRASE>. Now consider the
-    following facts:
+Used purely for:
+  1. Independent verification and disagreement diagnosis against LLM-extracted graphs;
+  2. Solving the canonicalized sentences produced by the LLM Rewriter hypothesis.
 
-    Witness <Name> says that <statement>
-    ...
-
-    Final question: can we believe that <statement>?        (binary prompt)
-    Final question: which witnesses can be believed?         (multi-label prompt)
-
-A testimony "<Target> is <ATTACK PHRASE>" whose target is a witness is an attack;
-every other testimony is a fact. The attack phrase is declared once in the rule.
-
-In train every witness testifies exactly once. A witness who testifies more than once
-is parsed line by line (every attack counts) and reported in `duplicate_speakers`; the
-pipeline records it as an informational flag (the parse is still exact, see INFO_FLAGS).
+Handles the official layout plus verified syntactic variants:
+  - standard lines:    Witness <W> says that <statement>
+  - quoted lines:      "<statement>", says witness <W>
+  - trust lines:       Witness <W> says they trust <T>  (registered witness, non-attack)
+  - comma-listed attack phrases in the rule ("... that they are <p1>, <p2>.")
+  - Task 1 questions:  can we believe / can it be believed / should it be believed that <S>?
 """
 from __future__ import annotations
 
@@ -28,9 +21,15 @@ RULE_RE = re.compile(
     re.S,
 )
 TESTIMONY_RE = re.compile(r"^\s*Witness (?P<witness>\S+) says that (?P<statement>.+?)\s*$", re.M)
+QUOTED_TESTIMONY_RE = re.compile(r'^\s*"(?P<statement>.+)",\s*says\s+witness\s+(?P<witness>\S+)\s*$', re.I)
+TRUST_RE = re.compile(r"^\s*Witness\s+(?P<witness>\S+)\s+says\s+they\s+trust\s+(?P<target>\S+)\s*$", re.I)
 IS_RE = re.compile(r"^(?P<target>\S+) is (?P<rest>.+)$")
-BINARY_Q_RE = re.compile(r"Final question:\s*can we believe that (?P<statement>.+?)\?", re.S)
-MULTI_Q_RE = re.compile(r"Final question:\s*which witnesses can be believed", re.S)
+BINARY_Q_RE = re.compile(
+    r"(?:Final question|Question):\s*(?:can (?:we believe|it be believed|one believe)|"
+    r"should it be believed) that (?P<statement>.+?)\?",
+    re.S | re.I,
+)
+MULTI_Q_RE = re.compile(r"(?:Final question|Question):\s*which witnesses can be believed", re.S | re.I)
 
 
 def normalize_ws(text: str) -> str:
@@ -41,14 +40,16 @@ def normalize_ws(text: str) -> str:
 class Puzzle:
     kind: str                                   # "binary" | "multi" | "unknown"
     attack_phrase: str | None
+    attack_phrases: list[str] = field(default_factory=list)
     witnesses: list[str] = field(default_factory=list)           # order of appearance
     statements: dict[str, str] = field(default_factory=dict)      # witness -> first statement
     testimonies: list[tuple[str, str]] = field(default_factory=list)  # every (witness, statement), in order
     duplicate_speakers: list[str] = field(default_factory=list)   # witnesses who testify more than once
     attacks: list[tuple[str, str]] = field(default_factory=list)  # (attacker, target)
+    trust_lines: list[tuple[str, str]] = field(default_factory=list)  # (speaker, trusted)
     facts: dict[str, str] = field(default_factory=dict)           # witness -> first non-attack statement
     fact_lines: list[tuple[str, str]] = field(default_factory=list)  # every non-attack testimony
-    other_is: list[tuple[str, str, str]] = field(default_factory=list)  # (w, target, rest): "<Witness> is ..." with another phrase
+    other_is: list[tuple[str, str, str]] = field(default_factory=list)  # (w, target, rest)
     question: str | None = None
     queried: list[str] = field(default_factory=list)              # witnesses whose statement matches the question
     unparsed_lines: list[str] = field(default_factory=list)
@@ -63,10 +64,11 @@ def _facts_block(prompt: str) -> str:
     return prompt[start: end if end != -1 else None]
 
 
-def parse_prompt(prompt: str) -> Puzzle:
+def parse_prompt(prompt: str, extra_attack_phrases: set[str] | None = None) -> Puzzle:
     flat = normalize_ws(prompt)
     rule = RULE_RE.search(flat)
     phrase = rule.group("phrase").strip() if rule else None
+    phrases = [p.strip() for p in phrase.split(",") if p.strip()] if phrase else []
 
     if BINARY_Q_RE.search(flat):
         kind = "binary"
@@ -74,34 +76,50 @@ def parse_prompt(prompt: str) -> Puzzle:
         kind = "multi"
     else:
         kind = "unknown"
-    pz = Puzzle(kind=kind, attack_phrase=phrase)
+    pz = Puzzle(kind=kind, attack_phrase=phrase, attack_phrases=phrases)
 
     block = _facts_block(prompt)
     for line in block.splitlines():
         if not line.strip():
             continue
-        m = TESTIMONY_RE.match(line)
-        if not m:
-            pz.unparsed_lines.append(line.strip())
+        m = TESTIMONY_RE.match(line) or QUOTED_TESTIMONY_RE.match(line)
+        if m:
+            w, s = m.group("witness"), normalize_ws(m.group("statement"))
+            if w in pz.statements:
+                if w not in pz.duplicate_speakers:
+                    pz.duplicate_speakers.append(w)
+            else:
+                pz.witnesses.append(w)
+                pz.statements[w] = s
+            pz.testimonies.append((w, s))
             continue
-        w, s = m.group("witness"), normalize_ws(m.group("statement"))
-        if w in pz.statements:
-            if w not in pz.duplicate_speakers:
-                pz.duplicate_speakers.append(w)
-        else:
-            pz.witnesses.append(w)
-            pz.statements[w] = s
-        pz.testimonies.append((w, s))
+        tm = TRUST_RE.match(line)
+        if tm:
+            w, tgt = tm.group("witness"), tm.group("target")
+            s = f"they trust {tgt}"
+            if w in pz.statements:
+                if w not in pz.duplicate_speakers:
+                    pz.duplicate_speakers.append(w)
+            else:
+                pz.witnesses.append(w)
+                pz.statements[w] = s
+            pz.trust_lines.append((w, tgt))
+            continue
+        pz.unparsed_lines.append(line.strip())
 
     names = set(pz.witnesses)
+    valid_phrases = {p.lower() for p in phrases}
+    if extra_attack_phrases:
+        valid_phrases |= {p.lower() for p in extra_attack_phrases}
     for w, s in pz.testimonies:
         m = IS_RE.match(s)
         if m and m.group("target") in names:
-            if phrase is not None and m.group("rest") == phrase:
+            rest = m.group("rest").strip()
+            if valid_phrases and rest.lower() in valid_phrases:
                 if (w, m.group("target")) not in pz.attacks:
                     pz.attacks.append((w, m.group("target")))
                 continue
-            pz.other_is.append((w, m.group("target"), m.group("rest")))
+            pz.other_is.append((w, m.group("target"), rest))
         pz.facts.setdefault(w, s)
         pz.fact_lines.append((w, s))
 

@@ -17,16 +17,17 @@ class Engine(Protocol):
     def generate(self, messages: list[list[dict]], schemas: list[dict]) -> list[str]: ...
 
 
-def _sampling_params(schema: dict, max_tokens: int):
+def _sampling_params(schema: dict, max_tokens: int, logprobs: int | None = None):
     from vllm import SamplingParams
+    kw = dict(temperature=0.0, max_tokens=max_tokens)
+    if logprobs is not None:
+        kw["logprobs"] = logprobs
     try:  # newer vLLM
         from vllm.sampling_params import StructuredOutputsParams
-        return SamplingParams(temperature=0.0, max_tokens=max_tokens,
-                              structured_outputs=StructuredOutputsParams(json=schema))
+        return SamplingParams(**kw, structured_outputs=StructuredOutputsParams(json=schema))
     except ImportError:  # older vLLM
         from vllm.sampling_params import GuidedDecodingParams
-        return SamplingParams(temperature=0.0, max_tokens=max_tokens,
-                              guided_decoding=GuidedDecodingParams(json=schema))
+        return SamplingParams(**kw, guided_decoding=GuidedDecodingParams(json=schema))
 
 
 def _token_count(tok, m: list[dict]) -> int | None:
@@ -47,11 +48,28 @@ def _token_count(tok, m: list[dict]) -> int | None:
     return None
 
 
+def _mean_logprob(output) -> float | None:
+    """Mean chosen-token logprob across generated tokens of one vLLM CompletionOutput."""
+    lp_seq = getattr(output, "logprobs", None)
+    tok_ids = getattr(output, "token_ids", None)
+    if not lp_seq or not tok_ids:
+        return None
+    vals = []
+    for step_lp, tid in zip(lp_seq, tok_ids):
+        if isinstance(step_lp, dict) and tid in step_lp:
+            entry = step_lp[tid]
+            val = getattr(entry, "logprob", entry)
+            if isinstance(val, (int, float)):
+                vals.append(float(val))
+    return (sum(vals) / len(vals)) if vals else None
+
+
 class VLLMEngine:
     """Greedy, schema-constrained chat generation; thinking disabled (Qwen3/3.5)."""
 
     def __init__(self, model: str, max_model_len: int = 4096, max_tokens: int = 64, seed: int = 0,
-                 max_num_seqs: int = 128, gpu_memory_utilization: float = 0.85):
+                 max_num_seqs: int = 128, gpu_memory_utilization: float = 0.85,
+                 logprobs: int | None = None):
         """`max_num_seqs`: concurrent sequences. Hybrid models (Qwen3.5: Gated DeltaNet)
         need one state-cache block per sequence; vLLM's default (256) can exceed what
         fits next to the weights on a 24 GB L4, and the engine then refuses to start."""
@@ -78,7 +96,9 @@ class VLLMEngine:
         self.max_tokens = max_tokens
         self.max_model_len = max_model_len
         self.seed = seed
+        self.logprobs = logprobs
         self.skipped: set[int] = set()   # chats of the last call too long for the context window
+        self.last_logprobs: list[float | None] = []
         import vllm
         self.vllm_version = vllm.__version__
 
@@ -104,6 +124,7 @@ class VLLMEngine:
         an invalid answer) instead of making vLLM reject the batch. Their positions are
         left in `self.skipped`, so the cache does not store these ""."""
         self.skipped = set()
+        self.last_logprobs = [None] * len(messages)
         if not messages:
             return []
         long = self._too_long(messages)
@@ -111,11 +132,15 @@ class VLLMEngine:
         keep = [i for i, x in enumerate(long) if not x]
         texts = [""] * len(messages)
         if keep:
-            sps = [_sampling_params(schemas[i], self.max_tokens) for i in keep]
+            lp_k = getattr(self, "logprobs", None)
+            sps = [_sampling_params(schemas[i], self.max_tokens, lp_k)
+                   if lp_k is not None else _sampling_params(schemas[i], self.max_tokens)
+                   for i in keep]
             outs = self.llm.chat([messages[i] for i in keep], sampling_params=sps, use_tqdm=True,
                                  chat_template_kwargs={"enable_thinking": False})
             for i, o in zip(keep, outs):
                 texts[i] = o.outputs[0].text
+                self.last_logprobs[i] = _mean_logprob(o.outputs[0])
         if len(keep) < len(messages):
             print(f"{len(messages) - len(keep)} chat(s) longer than the context window: answered with ''")
         return texts

@@ -1,17 +1,12 @@
-"""Run the full system (parser / llm / hybrid) on one or more data sets.
+"""Run the full system (llm / parser / rewriter) on one or more data sets.
 
 Writes, for every set and mode, <out>/<set>/<mode>/:
     predictions.jsonl   official submission format (id, binary, multi_label)
-    details.jsonl       route, flags and (LLM route) the extracted graph, per puzzle
+    details.jsonl       route, flags and extracted graph, per puzzle
     scores.json         when the set has gold answers
-`--mode all` runs the LLM once over every puzzle and derives the hybrid answers from
-it and the parser, so the three modes cost a single LLM pass.
+    verification.json   when --verify is passed (LLM/rewriter vs reference regex parser)
 
-    # end-to-end evaluation on dev + OOD sets (Colab, GPU)
-    python scripts/run_system.py --mode all --model Qwen/Qwen3.5-4B --out runs/system/Qwen3.5-4B \
-        --data dev=data/splits/dev.jsonl steging=data/ood/steging.jsonl ...
-    # parser only, no GPU
-    python scripts/run_system.py --mode parser --out runs/system/parser --data dev=data/splits/dev.jsonl
+`--mode all` runs both `llm` and `parser`.
 """
 from __future__ import annotations
 
@@ -24,7 +19,9 @@ from pathlib import Path
 from argpart import PROJECT_ROOT
 from argpart.data import load_dev, load_jsonl
 from argpart.evaluate import evaluate
-from argpart.system import MODES, combine_hybrid, predict
+from argpart.llm_extract import PROMPT_STYLES
+from argpart.system import MODES, predict
+from argpart.verify import check_test3_consistency, verify_predictions
 
 
 def write_mode(out_dir: Path, rows: list[dict], preds, meta: dict) -> dict | None:
@@ -46,24 +43,38 @@ def write_mode(out_dir: Path, rows: list[dict], preds, meta: dict) -> dict | Non
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", choices=MODES + ("all",), default="hybrid")
+    ap.add_argument("--mode", choices=MODES + ("all",), default="llm")
     ap.add_argument("--model", default="Qwen/Qwen3.5-4B")
     ap.add_argument("--data", nargs="+", default=[f"dev={PROJECT_ROOT / 'data/splits/dev.jsonl'}"],
                     help="name=path pairs")
     ap.add_argument("--out", required=True)
     ap.add_argument("--n", type=int, default=0, help="first n puzzles of each set (0 = all)")
     ap.add_argument("--no-few-shot", action="store_true")
+    ap.add_argument("--prompt-style", choices=PROMPT_STYLES, default="few_shot_rules")
+    ap.add_argument("--strict-rule-phrases", action="store_true")
+    ap.add_argument("--max-tokens", type=int, default=0,
+                    help="0 = auto (64 for baseline_2field, 128 for 4-field/rewriter)")
     ap.add_argument("--max-num-seqs", type=int, default=128, help="lower it if vLLM runs out of cache blocks")
     ap.add_argument("--no-align", action="store_true", help="disable name alignment (D13)")
-    ap.add_argument("--cache", default="", help="JSONL cache of model answers (on Colab: a Google Drive path), "
-                                                  "so an interrupted run resumes")
+    ap.add_argument("--verify", action="store_true", help="verify LLM/rewriter against regex parser")
+    ap.add_argument("--cache", default="", help="JSONL cache of model answers (e.g. Drive path)")
     args = ap.parse_args()
 
-    engine, meta = None, {"mode": args.mode, "few_shot": not args.no_few_shot, "align": not args.no_align}
+    max_tokens = args.max_tokens or (
+        64 if args.mode == "llm" and args.prompt_style == "baseline_2field" else 128
+    )
+    engine, meta = None, {
+        "mode": args.mode,
+        "few_shot": not args.no_few_shot,
+        "align": not args.no_align,
+        "prompt_style": args.prompt_style,
+        "strict_rule_phrases": args.strict_rule_phrases,
+        "max_tokens": max_tokens,
+    }
     if args.mode != "parser":
         from argpart.engine import CachedEngine, VLLMEngine, cache_model_id, param_count
         t0 = time.time()
-        vllm_engine = VLLMEngine(args.model, max_num_seqs=args.max_num_seqs)
+        vllm_engine = VLLMEngine(args.model, max_tokens=max_tokens, max_num_seqs=args.max_num_seqs)
         engine = vllm_engine
         if args.cache:
             engine = CachedEngine(vllm_engine, args.cache,
@@ -84,27 +95,31 @@ def main():
             print(f"{name}: no puzzles, skipped", flush=True)
             continue
         print(f"{name}: {len(rows)} puzzles ...", flush=True)
-        modes = ("parser", "llm", "hybrid") if args.mode == "all" else (args.mode,)
+        modes = ("llm", "parser") if args.mode == "all" else (args.mode,)
         preds = {}
         t0 = time.time()
-        if "parser" in modes or ("hybrid" in modes and "llm" in modes):
-            preds["parser"] = predict(rows, "parser")
-        if "llm" in modes:
-            preds["llm"] = predict(rows, "llm", engine, few_shot=not args.no_few_shot, align=not args.no_align)
-        if "hybrid" in modes:
-            preds["hybrid"] = (combine_hybrid(preds["parser"], preds["llm"]) if "llm" in preds
-                               else predict(rows, "hybrid", engine, few_shot=not args.no_few_shot,
-                                            align=not args.no_align))
+        for mode in modes:
+            preds[mode] = predict(
+                rows, mode, engine=engine, few_shot=not args.no_few_shot,
+                align=not args.no_align, prompt_style=args.prompt_style,
+                strict_rule_phrases=args.strict_rule_phrases,
+            )
         seconds = round(time.time() - t0, 1)
         for mode in modes:
-            s = write_mode(Path(args.out) / name / mode, rows, preds[mode],
+            mode_dir = Path(args.out) / name / mode
+            s = write_mode(mode_dir, rows, preds[mode],
                            {**meta, "mode": mode, "run_mode": args.mode, "set": name, "data": path,
                             "seconds_all_modes": seconds})
+            if args.verify and mode != "parser":
+                ver = verify_predictions(rows, preds[mode])
+                if any(str(r.get("id", "")).startswith("part-test3-") for r in rows):
+                    ver["test3_consistency"] = check_test3_consistency(rows, preds[mode])
+                (mode_dir / "verification.json").write_text(json.dumps(ver, indent=2), encoding="utf-8")
             if s:
                 sc = s["scores"]
                 t1 = f"{sc['task1']['macro_f1']:.3f}" if "task1" in sc else "n/a"
                 t2 = f"{sc['task2']['strict_accuracy']:.3f}" if "task2" in sc else "n/a"
-                summary.append(f"{name:10s} {mode:7s} T1 macro-F1 {t1}  T2 strict {t2}  routes {s['routes']}")
+                summary.append(f"{name:10s} {mode:8s} T1 macro-F1 {t1}  T2 strict {t2}  routes {s['routes']}")
                 print(summary[-1], flush=True)
     print("\n".join(summary))
 

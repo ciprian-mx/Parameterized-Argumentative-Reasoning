@@ -60,9 +60,37 @@ def test_cache_model_id_keeps_old_keys_valid():
     assert cache_model_id("m", "1", max_tokens=128, seed=3) == "m|vllm=1|max_tokens=128|seed=3"
 
 
+def test_logprobs_are_captured_when_requested(monkeypatch):
+    import argpart.engine as E
+    monkeypatch.setattr(E, "_sampling_params", lambda schema, max_tokens, logprobs=None: logprobs)
+
+    class Tok:
+        def apply_chat_template(self, m, **kw):
+            return list(range(len(m[-1]["content"])))
+
+    class Out:
+        def __init__(self, text, lp):
+            tids = [10, 11]
+            lp_seq = [{10: type("LP", (), {"logprob": lp})()}, {11: type("LP", (), {"logprob": lp})()}]
+            self.outputs = [type("O", (), {"text": text, "token_ids": tids, "logprobs": lp_seq})()]
+
+    class FakeLLM:
+        def get_tokenizer(self):
+            return Tok()
+
+        def chat(self, msgs, sampling_params, use_tqdm, chat_template_kwargs):
+            return [Out("ok", -0.25) for _ in msgs]
+
+    eng = object.__new__(E.VLLMEngine)
+    eng.llm, eng.max_model_len, eng.max_tokens, eng.logprobs = FakeLLM(), 100, 10, 5
+    out = eng.generate(chats("short", "x" * 95), [{}, {}])
+    assert out == ["ok", ""]
+    assert eng.last_logprobs == [-0.25, None]
+
+
 def test_a_chat_too_long_for_the_context_gets_an_empty_answer(monkeypatch):
     import argpart.engine as E
-    monkeypatch.setattr(E, "_sampling_params", lambda schema, max_tokens: None)   # no vLLM here
+    monkeypatch.setattr(E, "_sampling_params", lambda schema, max_tokens, logprobs=None: None)   # no vLLM here
 
     class Tok:
         def apply_chat_template(self, m, **kw):

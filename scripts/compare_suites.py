@@ -146,7 +146,7 @@ def main():
     ap.add_argument("--run", required=True, help="runs/full_eval/<model>")
     ap.add_argument("--stress", default=str(PROJECT / "data" / "stress"))
     ap.add_argument("--synth", default=str(PROJECT / "data" / "synth"))
-    ap.add_argument("--modes", nargs="+", default=["llm", "hybrid", "parser"])
+    ap.add_argument("--modes", nargs="+", default=["llm", "parser"])
     ap.add_argument("--threshold", type=float, default=0.95)
     ap.add_argument("--out", default="", help="markdown report (default: <run>/comparison.md)")
     args = ap.parse_args()
@@ -154,7 +154,7 @@ def main():
     out = [f"# Stress suite vs synthetic suite ({run.name})", "",
            f"Pass = Task 1 macro-F1 and Task 2 strict accuracy both >= {args.threshold}. Intervals: 95% "
            "(bootstrap for macro-F1, Wilson for accuracies). Graph exact: share of the puzzles that went through "
-           "the LLM whose extracted graph equals the gold graph (in hybrid mode, only the puzzles routed to the LLM).",
+           f"whose extracted graph equals the gold graph.",
            ""]
     summary: dict = {}
     for mode in args.modes:

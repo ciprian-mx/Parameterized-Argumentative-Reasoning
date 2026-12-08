@@ -101,3 +101,29 @@ def test_run_system_parser_mode_and_multi_label_only_scoring(tmp_path, monkeypat
     load_script("run_system").main()
     sc2 = json.loads((out / "t2" / "parser" / "scores.json").read_text(encoding="utf-8"))
     assert "task1" not in sc2["scores"] and sc2["scores"]["task2"]["strict_accuracy"] == 1.0
+
+
+def test_run_ablation_dry_run_with_fake_engine(tmp_path, monkeypatch):
+    pytest.importorskip("sklearn")
+    from argpart.eval_suite import make_axis
+    suite_dir = tmp_path / "eval_suite"
+    suite_dir.mkdir()
+    dev_mini = [dict(ROW, id=f"dev-{i:03d}") for i in range(4)]
+    for ax in ("dev_clean", "quoted", "multiphrase"):
+        rows = make_axis(ax, dev_mini, n=3)
+        (suite_dir / f"{ax}.jsonl").write_text(
+            "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8"
+        )
+    out = tmp_path / "ablation_out"
+    monkeypatch.setattr(sys, "argv", [
+        "run_ablation.py", "--fake-engine",
+        "--data-dir", str(suite_dir),
+        "--axes", "dev_clean", "quoted", "multiphrase",
+        "--strategies", "baseline_2field", "few_shot_rules", "rewriter",
+        "--out", str(out),
+    ])
+    load_script("run_ablation").main()
+    sm = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    assert set(sm["results"]) == {"baseline_2field", "few_shot_rules", "rewriter"}
+    assert (out / "summary.md").exists()
+    assert sm["results"]["rewriter"]["dev_clean"]["task2"]["strict_accuracy"] == 1.0

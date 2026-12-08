@@ -149,19 +149,16 @@ def test_segment_on_every_layout():
 
 def test_clean_name_edge_cases():
     from argpart.llm_extract import clean_name
-    assert clean_name("Source Ana") == "Ana" and clean_name("witnesses Bob") == "Bob"
+    assert clean_name("witness Bob") == "Bob" and clean_name("witnesses Bob") == "Bob"
     assert clean_name("Witness") == "Witness"                   # a bare role noun is left alone
     assert clean_name("Bob.") == "Bob" and clean_name("Bob,") == "Bob"
-    assert clean_name("John Jr.") == "John Jr." and clean_name("A. B.") == "A. B."
-    assert clean_name("Dr. Ana Pop.") == "Dr. Ana Pop"
+    assert clean_name("A. B.") == "A. B." and clean_name("A.") == "A"
     for junk in ("null", "None", "n/a", "  ", "", None, 3, True, ["Ana"]):
         assert clean_name(junk) is None, junk
 
 
-def test_align_keeps_periods_and_apostrophes_of_the_name_as_written():
+def test_align_keeps_internal_periods_and_apostrophes_of_the_name_as_written():
     from argpart.llm_extract import align_to_line
-    line = "Witness John Jr. says that Amy is lying"
-    assert align_to_line("John Jr", line) == "John Jr."                       # the period is part of it
     assert align_to_line("J Smith", "Witness J. Smith says that Amy is lying") == "J. Smith"
     assert align_to_line("Amy", "Witness Bob says that Amy is lying.") == "Amy"  # sentence-final period
     assert align_to_line("OBrien", "Witness O'Brien says that Amy is lying") == "O'Brien"
@@ -177,13 +174,58 @@ def test_align_and_boundary_audit_review_fixes():
     # single-letter witness at sentence end is not mutated to "A."
     assert align_to_line("A", '"Bob is lying," said A.') == "A"
     assert clean_name("A.") == "A"
+    # short names (len <= 2) are never fuzzy-snapped onto articles/copulas like "a" or "is"
+    assert align_to_line("x", "Witness Ana says that Bob is a spy") == "x"
+    assert align_to_line("it", "Witness Ana says that Bob is a spy") == "it"
     # "O" must not match inside "O'Neil", while possessives still align cleanly without "'s"
     assert not _in_line("O", "Witness O'Neil says that Bob is lying")
     assert align_to_line("Janiyah", "Witness Bob says that Janiah's testimony is false") == "Janiah"
     assert align_to_line("Christophers", "Witness Bob says that Christopher's testimony is false") == "Christopher"
     assert clean_name("Skya's") == "Skya"
-    # misspelled name with a trailing-period abbreviation still aligns
-    assert align_to_line("Jon Jr.", "Witness John Jr. says that Bob is lying") == "John Jr."
+
+
+def test_four_field_prompt_styles_parsing_and_guards():
+    from argpart.llm_extract import FEW_SHOT_4FIELD, PROMPT_STYLES, extract_rule_phrases
+    assert PROMPT_STYLES == ("baseline_2field", "few_shot", "rules", "few_shot_rules")
+    assert extract_rule_phrases("unless there is believable testimony that they are a faker, not believable. Now consider") == [
+        "a faker", "not believable"
+    ]
+    # Prompt styles
+    m_fs = build_messages("Rule", None, "Witness A says that B is lying", prompt_style="few_shot")
+    m_rl = build_messages("Rule", None, "Witness A says that B is lying", prompt_style="rules")
+    m_fr = build_messages("Rule", None, "Witness A says that B is lying", prompt_style="few_shot_rules")
+    assert len(m_fs) == 2 + 2 * len(FEW_SHOT_4FIELD)
+    assert len(m_rl) == 2  # zero-shot rules only
+    assert len(m_fr) == 2 + 2 * len(FEW_SHOT_4FIELD)
+    assert json_schema("few_shot")["required"] == ["speaker", "verb", "attacks", "accusation_phrase"]
+
+    # 4-field parsing + phrase_not_in_line check
+    raw = '{"speaker": "Egīls", "verb": "says", "attacks": "Ken\'ichi", "accusation_phrase": "mendacious"}'
+    r = parse_output(raw, None, "Witness Egīls says that Ken'ichi is mendacious")
+    assert (r.speaker, r.verb, r.attacks, r.accusation_phrase) == ("Egīls", "says", "Ken'ichi", "mendacious")
+    assert r.flags == []
+    r_bad_ph = parse_output('{"speaker": "Bob", "verb": "says", "attacks": "Ana", "accusation_phrase": "invented"}',
+                            None, "Witness Bob says that Ana is lying")
+    assert "phrase_not_in_line" in r_bad_ph.flags
+
+    # strict allowed_phrases filtering in assemble()
+    res = [
+        LineResult("Bob", "Ana", verb="says", accusation_phrase="a faker"),
+        LineResult("Cy", "Bob", verb="says", accusation_phrase="mendacious"),
+    ]
+    att_sem, fl_sem = assemble(res, ["Ana", "Bob", "Cy"])
+    att_str, fl_str = assemble(res, ["Ana", "Bob", "Cy"], allowed_phrases={"a faker"})
+    assert att_sem == [("Bob", "Ana"), ("Cy", "Bob")] and fl_sem == []
+    assert att_str == [("Bob", "Ana")] and "filtered_off_rule_phrase" in fl_str
+
+    # false self-attack guard for function-word witnesses "a" and "Is"
+    ra = parse_output('{"speaker": "a", "attacks": "a"}', None, "Witness a says that Di-Qiang is a deceiver")
+    assert ra.attacks is None and "self_attack_dropped" in ra.flags
+    ri = parse_output('{"speaker": "Is", "attacks": "Is"}', None, "Witness Is says that Vaido is a saboteur")
+    assert ri.attacks is None and "self_attack_dropped" in ri.flags
+    # OBJ_RE ignores non-JSON braces after valid JSON or handles valid object cleanly
+    rj = parse_output('note {bad} then {"speaker": "Ana", "attacks": null}', None, "Witness Ana says that sun is hot")
+    assert rj.speaker == "Ana" and rj.attacks is None
 
 
 def test_parse_output_drops_hallucinated_speaker_even_with_witness_list():

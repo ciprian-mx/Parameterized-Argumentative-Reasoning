@@ -27,7 +27,8 @@ from argpart.evaluate import task1_scores, task2_scores
 from argpart.llm_extract import assemble, build_messages, gold_lines, json_schema, parse_output, segment
 from argpart.parser import parse_prompt
 from argpart.solver import answer_binary, answer_multi_label
-from argpart.system import MAX_LISTED_WITNESSES
+
+MAX_LISTED_WITNESSES = 60
 
 
 def subset(rows: list[dict], n: int) -> list[dict]:

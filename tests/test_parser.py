@@ -111,8 +111,7 @@ def test_query_matching_is_case_insensitive_and_keeps_every_speaker():
     assert parse_prompt(make(lines[:1], q="the door is locked")[0]).queried == ["Ann"]
 
 
-def test_silent_parser_hazards_are_flagged_for_hybrid():
-    from argpart.pipeline import needs_llm
+def test_silent_parser_hazards_are_flagged():
     cases = [
         # possessive content attack alongside a valid attack
         ["Witness Charlie says that Bob is lying",
@@ -130,12 +129,38 @@ def test_silent_parser_hazards_are_flagged_for_hybrid():
     for lines in cases:
         b, m = make(lines, q="the door is locked", phrase="lying")
         p = predict_row({"id": "x", "binary_prompt": b, "multi_label_prompt": m})
-        assert "fact_mentions_witness" in p.flags and needs_llm(p.flags), lines
+        assert "fact_mentions_witness" in p.flags, lines
     # flags remain sorted even when witness_set_differs fires
     b, _ = make(["Witness Ann says that Bo is lying", "Witness Bo says that the door is locked"], phrase="lying")
     _, m = make(["Witness Ann says that Cy is lying", "Witness Cy says that the door is locked"], phrase="lying")
     p = predict_row({"id": "x", "binary_prompt": b, "multi_label_prompt": m})
     assert "witness_set_differs" in p.flags and p.flags == sorted(p.flags)
+
+
+def test_parser_official_test_variants_and_no_function_word_false_alarms():
+    # Quoted speaker-last, trust lines, comma-listed rule phrases, "can it be believed that",
+    # and English function-word / rule-word witnesses ("The", "Is", "One", "a", "Baron")
+    body = (
+        "The following is a reasoning puzzle. Witnesses should always be believed\n"
+        "unless there is believable testimony that they are a faker, not believable, a Baron Munchausen. "
+        "Now consider the\nfollowing facts:\n\n"
+        '"the package contained cash", says witness The\n'
+        '"The is not believable", says witness Is\n'
+        'Witness Baron says that Naftali is a Baron Munchausen\n'
+        'Witness Ice says that One is not an odd number.\n'
+        'Witness a says that Is is a faker\n'
+        'Witness The says they trust a\n'
+    )
+    b = body + '\nFinal question: can it be believed that the package contained cash?\nEnd your answer with: "Answer: yes or no".'
+    m = body + '\nFinal question: which witnesses can be believed?'
+    p = predict_row({"id": "t3", "binary_prompt": b, "multi_label_prompt": m})
+    assert "fact_mentions_witness" not in p.flags
+    assert "unparsed_lines" not in p.flags
+    assert "other_is" not in p.flags
+    assert "unknown_question" not in p.flags
+    assert p.flags == ["duplicate_speaker"]  # only because "The" has both a fact and a trust line
+    assert p.binary == "yes"                 # "a" attacks "Is" -> "Is" is OUT -> "The" is IN!
+    assert set(p.multi_label) == {"The", "Baron", "Ice", "a"}
 
 
 def test_no_witness_line_is_flagged():
