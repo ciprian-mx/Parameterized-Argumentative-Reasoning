@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 from .parser import IS_RE, QUOTED_TESTIMONY_RE, TESTIMONY_RE, normalize_ws, parse_prompt
@@ -77,6 +78,8 @@ FEW_SHOT_4FIELD = [
     (_FS_RULE, "Witness Zara says that Water freezes at zero degrees Celsius.",
      {"speaker": "Zara", "verb": "says", "attacks": None, "accusation_phrase": None}),
     (_FS_RULE, "Witness Ben says that Oliver is not a fraud",
+     {"speaker": "Ben", "verb": "says", "attacks": None, "accusation_phrase": None}),
+    (_FS_RULE, "Witness Ben says that Clara's dog barked all night",
      {"speaker": "Ben", "verb": "says", "attacks": None, "accusation_phrase": None}),
     (_FS_RULE, "Witness Zara says that Hugo is a fraud",
      {"speaker": "Zara", "verb": "says", "attacks": "Hugo", "accusation_phrase": "a fraud"}),
@@ -273,7 +276,7 @@ def clean_name(name) -> str | None:
     while keeping multi-token initials ("A. B."). Placeholder strings -> None."""
     if not isinstance(name, str):
         return None
-    n = " ".join(name.split())
+    n = " ".join(unicodedata.normalize("NFC", name).split())
     n = ROLE_PREFIX.sub("", n) or n
     n = n.strip(" ,;:")
     n = re.sub(r"(?<=[^\W\d_])['\u2019]s$", "", n)
@@ -296,21 +299,55 @@ def _clean_opt_text(val) -> str | None:
     return s
 
 
+_EXTRA_FOLD = str.maketrans({"đ": "d", "ł": "l", "ø": "o", "ß": "ss", "æ": "ae", "œ": "oe"})
+_ALIGN_STOPWORDS = frozenset({
+    "witness", "witnesses", "says", "said", "that", "they", "this", "there", "these",
+    "those", "trust", "believed", "believable", "testimony", "following", "facts",
+    "question", "final", "unless", "always", "should", "never", "nobody", "someone",
+    "anyone",
+})
+
+
+def _fold_diacritics(s: str) -> str:
+    """NFKD-decompose, strip combining marks, lowercase, and fold common non-decomposing Latin letters."""
+    nfkd = unicodedata.normalize("NFKD", s)
+    stripped = "".join(ch for ch in nfkd if not unicodedata.combining(ch))
+    return stripped.lower().translate(_EXTRA_FOLD)
+
+
 def _edit_distance(a: str, b: str) -> int:
-    prev = list(range(len(b) + 1))
-    for i, ca in enumerate(a, 1):
-        cur = [i]
-        for j, cb in enumerate(b, 1):
-            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
-        prev = cur
-    return prev[-1]
+    """Optimal string alignment (Damerau-Levenshtein) distance so adjacent transpositions cost 1."""
+    if a == b:
+        return 0
+    la, lb = len(a), len(b)
+    if la == 0:
+        return lb
+    if lb == 0:
+        return la
+    d = [[0] * (lb + 1) for _ in range(la + 1)]
+    for i in range(la + 1):
+        d[i][0] = i
+    for j in range(lb + 1):
+        d[0][j] = j
+    for i in range(1, la + 1):
+        ca = a[i - 1]
+        for j in range(1, lb + 1):
+            cb = b[j - 1]
+            cost = 0 if ca == cb else 1
+            best = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
+            if i > 1 and j > 1 and ca == b[j - 2] and a[i - 2] == cb:
+                trans = d[i - 2][j - 2] + 1
+                if trans < best:
+                    best = trans
+            d[i][j] = best
+    return d[la][lb]
 
 
 WORD_RE = re.compile(r"[\w'\u2019-]+")
 
 
 def align_to_line(name: str | None, line: str) -> str | None:
-    """Replace a slightly misspelled name with the closest span in `line`.
+    """Replace a slightly misspelled or diacritic-shifted name with the closest span in `line`.
 
     Short names (len <= 2) are never fuzzy-aligned by edit distance so a 1-char
     slip cannot snap onto English articles or copulas like "a" or "is".
@@ -319,22 +356,49 @@ def align_to_line(name: str | None, line: str) -> str | None:
         return None
     if _in_line(name, line):
         return _with_period(name, line)
+    nfc = unicodedata.normalize("NFC", name)
+    if nfc != name and _in_line(nfc, line):
+        return _with_period(nfc, line)
     if len(name) <= 2:
         return name
     spans = [m.span() for m in WORD_RE.finditer(line)]
     n = len(name.split())
+    fold_name = _fold_diacritics(name)
+    best_zero = None
     best = None
+    near2_cands: set[str] = set()
     for k in {max(n - 1, 1), n, n + 1}:
         for i in range(len(spans) - k + 1):
             raw_cand = " ".join(line[spans[i][0]:spans[i + k - 1][1]].split())
             cand = re.sub(r"(?<=[^\W\d_])['\u2019]s$", "", raw_cand)
             cand_cmp = _with_period(cand, line)
-            d = _edit_distance(cand_cmp.lower(), name.lower())
-            key = (d, not cand_cmp[:1].isupper(), abs(k - n))
+            d_fold = _edit_distance(_fold_diacritics(cand_cmp), fold_name)
+            d_raw = _edit_distance(cand_cmp.lower(), name.lower())
+            if d_fold == 0:
+                zkey = (d_raw, not cand_cmp[:1].isupper(), abs(k - n))
+                if best_zero is None or zkey < best_zero[0]:
+                    best_zero = (zkey, cand_cmp)
+            key = (d_fold, d_raw, not cand_cmp[:1].isupper(), abs(k - n))
             if best is None or key < best[0]:
                 best = (key, cand_cmp)
-    if best is not None and best[0][0] <= max(1, len(name) // 4):
-        return best[1]
+            if d_fold <= 2 and len(cand_cmp) >= 5 and cand_cmp.lower() not in _ALIGN_STOPWORDS:
+                near2_cands.add(cand_cmp.lower())
+    if best_zero is not None:
+        return best_zero[1]
+    if best is not None:
+        best_d_fold = best[0][0]
+        best_cand = best[1]
+        if best_d_fold <= max(1, len(name) // 4):
+            return best_cand
+        if (
+            best_d_fold == 2
+            and len(name) >= 6
+            and len(best_cand) >= 5
+            and abs(len(best_cand) - len(name)) <= 2
+            and best_cand.lower() not in _ALIGN_STOPWORDS
+            and len(near2_cands) == 1
+        ):
+            return best_cand
     return name
 
 
@@ -354,6 +418,10 @@ def _snap(name, witnesses: list[str]) -> str | None:
     for w in witnesses:
         if w.lower() == key.lower():
             return w
+    fold_key = _fold_diacritics(key)
+    matches = [w for w in witnesses if _fold_diacritics(w) == fold_key]
+    if len(matches) == 1:
+        return matches[0]
     return None
 
 

@@ -83,3 +83,37 @@ def test_rewriter_tracks_parse_failure_name_drift_and_fact_drift():
     assert stats["name_drift"] >= 1
     assert stats["fact_drift"] is True
     assert {"rewriter_parse_failure", "rewriter_name_drift", "rewriter_fact_drift"} <= set(p.flags)
+
+
+def test_rewriter_preserves_all_listed_rule_phrases():
+    rw, fl = parse_rewriter_output(
+        '{"rewritten": "Witness Caleb says that Mariah is a fraudster."}',
+        ["not believable", "a fraudster"],
+    )
+    assert rw == "Witness Caleb says that Mariah is a fraudster" and fl == []
+
+    body = (
+        "The following is a reasoning puzzle. Witnesses should always be believed\n"
+        "unless there is believable testimony that they are not believable, a fraudster, a snake-oil salesman. "
+        "Now consider the\nfollowing facts:\n\n"
+        "Witness Maxine says that Caleb is a snake-oil salesman\n"
+        "Witness Caleb says that Mariah is a fraudster\n"
+        "Witness Mariah says that the vault is locked\n\n"
+    )
+    row = {
+        "id": "rw-multi",
+        "binary_prompt": body + "Final question: can we believe that the vault is locked?",
+        "multi_label_prompt": body + "Final question: which witnesses can be believed?",
+    }
+    mapping = {
+        # Mixed output: one rewritten to canonical phrases[0], one kept as phrases[1]
+        "Witness Maxine says that Caleb is a snake-oil salesman": "Witness Maxine says that Caleb is not believable",
+        "Witness Caleb says that Mariah is a fraudster": "Witness Caleb says that Mariah is a fraudster",
+        "Witness Mariah says that the vault is locked": "Witness Mariah says that the vault is locked",
+    }
+    (p,) = predict([row], mode="rewriter", engine=MockRewriter(mapping))
+    assert p.binary == "yes"
+    assert sorted(p.multi_label) == ["Mariah", "Maxine"]
+    assert p.graph["rewriter_stats"]["parse_failures"] == 0
+    assert p.graph["rewriter_stats"]["name_drift"] == 0
+    assert sorted(tuple(e) for e in p.graph["attacks"]) == [("Caleb", "Mariah"), ("Maxine", "Caleb")]

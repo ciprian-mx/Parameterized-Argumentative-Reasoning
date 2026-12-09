@@ -287,3 +287,37 @@ def test_gold_lines_handles_repeated_speakers():
     witnesses, gold = gold_lines(prompt)
     assert witnesses == ["Ann", "Bob"]
     assert gold == [("Ann", None), ("Ann", "Bob"), ("Bob", None)]
+
+
+def test_diacritic_and_damerau_alignment_and_snap():
+    from argpart.llm_extract import FEW_SHOT_4FIELD, _snap, align_to_line, clean_name
+
+    # Possessive fact example is included in FEW_SHOT_4FIELD
+    assert any("'" in line and ans["attacks"] is None for _, line, ans in FEW_SHOT_4FIELD)
+
+    # NFD -> NFC normalization in clean_name
+    assert clean_name("Tha\u0309o") == "Th\u1ea3o"
+
+    # Diacritic-folded alignment (including Vietnamese Thảo, Thảo-77, and Đorđe)
+    assert align_to_line("Thao", "Witness Egīls says that Thảo is a charlatan") == "Thảo"
+    assert align_to_line("Tháo", "Witness Egīls says that Thảo is a charlatan") == "Thảo"
+    assert align_to_line("Tha\u0309o", "Witness Egīls says that Thảo is a charlatan") == "Thảo"
+    assert align_to_line("Tao", "Witness Egīls says that Thảo is a charlatan") == "Thảo"
+    assert align_to_line("Thao-77", "Witness Gábor-52 says that Thảo-77 is a fraud") == "Thảo-77"
+    assert align_to_line("Dorde", "Witness Đorđe says that Thảo is a charlatan") == "Đorđe"
+
+    # Damerau-Levenshtein transposition + unique 2-edit recovery on 6-letter nonce names
+    assert align_to_line("vwjwyc", "Witness vxlkex says that vwjywc is qrihw") == "vwjywc"
+    assert align_to_line("fneuku", "Witness tidprj says that fneuuk is mjvli") == "fneuuk"
+    assert align_to_line("vwaxwc", "Witness vxlkex says that vwjywc is qrihw") == "vwjywc"
+    assert align_to_line("fnaauk", "Witness tidprj says that fneuuk is mjvli") == "fneuuk"
+
+    # Non-regression: short names, substring non-match, stopwords, and ambiguous 2-edit candidates stay untouched
+    assert align_to_line("Brien", "Witness O'Brien says that Amy is lying") == "Brien"
+    assert align_to_line("wittes", "Witness Ana says that Bob is lying") == "wittes"
+    assert align_to_line("qwerzx", "Witness qwerty says that qwerab is blorf") == "qwerzx"
+
+    # Diacritic-folded _snap when unique, but refuses ambiguity
+    assert _snap("Thao", ["Egīls", "Thảo"]) == "Thảo"
+    assert _snap("Thao", ["Thảo", "Thao"]) == "Thao"  # exact match wins
+    assert _snap("Thao", ["Thảo", "Tháo"]) is None    # ambiguous folded matches refused

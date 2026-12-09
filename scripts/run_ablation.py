@@ -124,15 +124,16 @@ def evaluate_probes(strategy: str, probes: list[dict], engine) -> dict:
         sp_ok = att_ok = verb_ok = phr_ok = both_ok = 0
         failures = []
         for p, raw in zip(probes, outs):
-            cp = (extract_rule_phrases(p["rule"]) or ["lying"])[0]
-            rw, fl = parse_rewriter_output(raw, cp)
+            rule_phrases = extract_rule_phrases(p["rule"]) or ["lying"]
+            valid_phrases = {x.lower() for x in rule_phrases}
+            rw, fl = parse_rewriter_output(raw, rule_phrases)
             pred_sp = pred_att = None
             if rw:
                 m = TESTIMONY_RE.match(rw)
                 if m:
                     pred_sp = m.group("witness")
                     ism = IS_RE.match(m.group("statement").strip())
-                    if ism and ism.group("rest").strip().lower() == cp.lower():
+                    if ism and ism.group("rest").strip().lower() in valid_phrases:
                         pred_att = ism.group("target")
             s_match = (pred_sp or "").lower() == (p["speaker"] or "").lower()
             a_match = (pred_att or "").lower() == (p["attacks"] or "").lower()

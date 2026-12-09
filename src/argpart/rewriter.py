@@ -32,11 +32,12 @@ REWRITER_SYSTEM = (
     "You rewrite ONE testimony sentence from a reasoning puzzle into a simple canonical format "
     "so a strict rule parser can read it.\n"
     "Rules:\n"
-    "1. If the testimony accuses someone in the sense of the rule (even via a quote, synonym, "
-    "or unlisted accusation phrase), rewrite it EXACTLY as:\n"
+    "1. If the testimony accuses someone in the sense of the rule (using ANY listed rule phrase, "
+    "a synonym, a quote, or an unlisted accusation phrase), rewrite it EXACTLY as:\n"
     "   Witness <Speaker> says that <Target> is <canonical_phrase>\n"
-    "2. Otherwise (world or trivia facts, positive trust/support such as 'says they trust Y', "
-    "denials like 'is not ...', or mentions without accusation), keep the meaning as:\n"
+    "2. Otherwise (world or trivia facts, short or single-word non-attack statements, "
+    "positive trust/support such as 'says they trust Y', denials like 'is not ...', or mentions "
+    "without accusation), keep the statement verbatim without appending <canonical_phrase>:\n"
     "   Witness <Speaker> says that <statement>\n"
     "3. CRITICAL: copy ALL witness names and non-attack statements VERBATIM — do NOT change "
     "capitalization (keep lowercase names like 'a' or 'xrizku'), single letters, diacritics, "
@@ -88,9 +89,15 @@ def build_rewriter_messages(rule: str, canonical_phrase: str, testimony: str,
     return msgs
 
 
-def parse_rewriter_output(text: str, canonical_phrase: str | None = None) -> tuple[str | None, list[str]]:
+def parse_rewriter_output(text: str, canonical_phrase: str | list[str] | None = None) -> tuple[str | None, list[str]]:
     """Parse {"rewritten": ...} from model output. Never raises."""
     cleaned = THINK_RE.sub("", text or "")
+    if isinstance(canonical_phrase, str):
+        phrases = [canonical_phrase] if canonical_phrase else []
+    elif canonical_phrase:
+        phrases = [p for p in canonical_phrase if p]
+    else:
+        phrases = []
     for m in OBJ_RE.finditer(cleaned):
         try:
             obj = json.loads(m.group(0))
@@ -101,8 +108,11 @@ def parse_rewriter_output(text: str, canonical_phrase: str | None = None) -> tup
             if not rw:
                 return None, ["invalid_json"]
             # Strip trailing period on rewritten canonical attack lines so exact phrase match works
-            if canonical_phrase and rw.lower().endswith(f"is {canonical_phrase.lower()}."):
-                rw = rw[:-1].rstrip()
+            low_rw = rw.lower()
+            for cp in phrases:
+                if low_rw.endswith(f" is {cp.lower()}."):
+                    rw = rw[:-1].rstrip()
+                    break
             return rw, []
     return None, ["invalid_json"]
 
@@ -132,18 +142,19 @@ def predict_rewriter(rows: list[dict], engine: Engine, few_shot: bool = True) ->
             rule = (seg_m.rule or seg_b.rule)[:MAX_RULE_CHARS]
             phrases = extract_rule_phrases(rule)
             canonical_phrase = phrases[0] if phrases else "lying"
+            all_phrases = phrases or [canonical_phrase]
             msgs = [build_rewriter_messages(rule, canonical_phrase, ln[:MAX_TESTIMONY_CHARS], few_shot)
                     for ln in lines]
         except Exception:  # noqa: BLE001
             out[idx] = _fallback_prediction(row, "segment_error", idx)
             continue
-        plans.append((idx, row, seg_b, rule, canonical_phrase, lines))
+        plans.append((idx, row, seg_b, rule, canonical_phrase, all_phrases, lines))
         groups.append((idx, msgs, [rewriter_schema()] * len(msgs)))
 
     texts, failed = _generate_isolated(engine, groups)
 
     staged, fallback = [], []
-    for idx, row, seg_b, rule, canonical_phrase, lines in plans:
+    for idx, row, seg_b, rule, canonical_phrase, all_phrases, lines in plans:
         if idx in failed:
             out[idx] = _fallback_prediction(row, "generate_error", idx)
             continue
@@ -155,7 +166,7 @@ def predict_rewriter(rows: list[dict], engine: Engine, few_shot: bool = True) ->
             name_drift = 0
 
             for orig_line, raw_out in zip(lines, texts.get(idx, [])):
-                rw, fl = parse_rewriter_output(raw_out, canonical_phrase)
+                rw, fl = parse_rewriter_output(raw_out, all_phrases)
                 flags.extend(fl)
                 if rw is None:
                     rw = orig_line
@@ -169,10 +180,11 @@ def predict_rewriter(rows: list[dict], engine: Engine, few_shot: bool = True) ->
                     if not _exact_present(sp, orig_line):
                         name_drift += 1
 
-            # Build canonical puzzle and parse strictly with the basic rule parser
+            # Build canonical puzzle preserving all listed rule phrases so valid phrasing parses cleanly
+            rule_phrase_list = ", ".join(all_phrases)
             canon_body = (
                 "The following is a reasoning puzzle. Witnesses should always be believed\n"
-                f"unless there is believable testimony that they are {canonical_phrase}. "
+                f"unless there is believable testimony that they are {rule_phrase_list}. "
                 "Now consider the\nfollowing facts:\n\n"
                 + "\n".join(rewritten_lines)
                 + "\n\n"
@@ -181,18 +193,19 @@ def predict_rewriter(rows: list[dict], engine: Engine, few_shot: bool = True) ->
             witnesses = list(pz.witnesses)
             attacks = list(pz.attacks)
 
-            # Check target name preservation too
-            for _, tgt in attacks:
-                pass  # checked per attacking line below
+            # Check target name preservation across any valid listed phrase
+            phrase_ends = [f" is {p.lower()}" for p in all_phrases]
             for orig_line, rw in zip(lines, rewritten_lines):
                 m = TESTIMONY_RE.match(rw)
                 if m:
                     stmt = m.group("statement").strip()
-                    low_end = f" is {canonical_phrase.lower()}"
-                    if stmt.lower().endswith(low_end):
-                        tgt = stmt[:-len(low_end)].strip()
-                        if tgt in set(witnesses) and not _exact_present(tgt, orig_line):
-                            name_drift += 1
+                    low_stmt = stmt.lower()
+                    for low_end in phrase_ends:
+                        if low_stmt.endswith(low_end):
+                            tgt = stmt[:-len(low_end)].strip()
+                            if tgt in set(witnesses) and not _exact_present(tgt, orig_line):
+                                name_drift += 1
+                            break
 
             if pz.unparsed_lines:
                 flags.append("rewriter_parse_failure")
