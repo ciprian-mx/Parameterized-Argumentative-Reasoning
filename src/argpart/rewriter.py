@@ -30,9 +30,12 @@ from .solver import answer_binary, answer_multi_label
 
 REWRITER_SYSTEM = (
     "Rewrite ONE testimony line into a simple canonical sentence for a strict parser.\n"
-    "- If it accuses someone in the sense of the rule (any listed phrase, synonym, or quote), output:\n"
+    "- If it accuses a NAMED person in the sense of the rule — via ANY listed phrase in a multi-phrase rule, a quote, "
+    'a multi-word idiom/metaphor (e.g. "a smooth-talking crook"), or negative-credibility wording (e.g. "not worth trusting", '
+    '"doesn\'t tell the truth") — output:\n'
     "  Witness <Speaker> says that <Target> is <canonical_phrase>\n"
-    "- Otherwise (facts, single-word statements, trust/support, denials/negations), keep the statement unchanged and output:\n"
+    '- Otherwise — world/trivia/case facts (including generic roles like "the suspect lied"), single-word statements, '
+    'trust/support, or denials that CLEAR someone ("Y is not a fraud") — keep the statement unchanged and output:\n'
     "  Witness <Speaker> says that <statement>\n"
     "- Copy all names and non-attack statements character-for-character (exact case, diacritics, punctuation, random strings). "
     "Never add 'is <canonical_phrase>' to a non-attack. No trailing period on accusations.\n"
@@ -40,18 +43,20 @@ REWRITER_SYSTEM = (
 )
 
 _RW_RULE = "Witnesses should always be believed unless there is believable testimony that they are a fraud."
-_RW_MULTI = "Witnesses should always be believed unless there is believable testimony that they are a fraud, dishonest."
+_RW_MULTI = "Witnesses should always be believed unless there is believable testimony that they are a fraud, not worth trusting, a tall-tale teller."
 _RW_NONCE = "Witnesses should always be believed unless there is believable testimony that they are blorf."
 
 REWRITER_FEW_SHOT = [
     (_RW_RULE, "a fraud", '"Zara is a fraud", says witness Oliver',
      "Witness Oliver says that Zara is a fraud"),
-    (_RW_MULTI, "a fraud", "Witness Clara says that Ben is dishonest",
+    (_RW_MULTI, "a fraud", "Witness Clara says that Ben is not worth trusting",
      "Witness Clara says that Ben is a fraud"),
-    (_RW_RULE, "a fraud", "Witness Ben says that Zara is untrustworthy",
+    (_RW_RULE, "a fraud", "Witness Ben says that Zara is a smooth-talking crook",
      "Witness Ben says that Zara is a fraud"),
     (_RW_RULE, "a fraud", "Witness Ben says that Oliver is not a fraud",
      "Witness Ben says that Oliver is not a fraud"),
+    (_RW_RULE, "a fraud", "Witness Zara says that the suspect lied to the guard",
+     "Witness Zara says that the suspect lied to the guard"),
     (_RW_RULE, "a fraud", "Witness Zara says that Water freezes at zero degrees Celsius.",
      "Witness Zara says that Water freezes at zero degrees Celsius."),
     (_RW_RULE, "a fraud", "Witness Ben says they trust Clara",

@@ -39,9 +39,11 @@ SYSTEM_PROMPT_FEW_SHOT = (
     'Return JSON: {"speaker", "verb", "attacks", "accusation_phrase"}.\n'
     "- speaker: who testifies.\n"
     '- verb: reporting verb (e.g. "says", "claims").\n'
-    "- attacks: person accused of matching the rule (or an equivalent accusation), else null.\n"
-    "- accusation_phrase: exact accusation phrase from the testimony, else null.\n"
-    "Facts, mentions/possessives, trust/support, and denials/negations are NOT attacks (use null).\n"
+    "- attacks: named person accused of matching ANY phrase in the rule or an equivalent accusation "
+    "(including idioms, metaphors, or negative-credibility phrases like \"not worth trusting\" / \"doesn't tell the truth\"); else null.\n"
+    "- accusation_phrase: exact full accusation phrase from the testimony (keep multi-word phrases intact), else null.\n"
+    'NOT attacks (set attacks=null, accusation_phrase=null): world/trivia facts, generic unnamed roles ("the suspect"), '
+    'possessives/mentions, trust/support, and denials that CLEAR someone of the rule ("Y is not a fraud").\n'
     "Copy names character-for-character (exact case, diacritics, punctuation, random strings)."
 )
 
@@ -50,12 +52,15 @@ SYSTEM_PROMPT_RULES = (
     "Keys:\n"
     "- speaker: who testifies (at the start or end, e.g. '\"...\", says witness X').\n"
     '- verb: reporting verb (e.g. "says", "claims").\n'
-    "- attacks: named person accused of what the rule describes (listed phrase or equivalent synonym); else null.\n"
-    "- accusation_phrase: exact accusation phrase from the testimony; null whenever attacks is null.\n"
+    "- attacks: the NAMED person accused of matching ANY phrase listed in the rule (rules may list multiple comma-separated phrases) "
+    'or an equivalent accusation — including multi-word idioms/metaphors (e.g. "a tall-tale teller") and negative-credibility '
+    'wording (e.g. "not worth trusting", "doesn\'t tell the truth"); otherwise null.\n'
+    "- accusation_phrase: the exact full accusation phrase from the testimony (do not truncate multi-word phrases); null whenever attacks is null.\n"
     "Set attacks=null and accusation_phrase=null for:\n"
-    '- World/trivia facts, even if they mention a witness or a rule word (e.g. "X\'s car was stolen", "the spy left").\n'
-    '- Trust or support (e.g. "says they trust Y").\n'
-    '- Denials or negations (e.g. "Y is not a fraud", "it is not true that Y is lying", "denies that Y is ...").\n'
+    '- World, trivia, or case facts — including possessives ("X\'s car was stolen") or generic unnamed roles ("the suspect lied", "the spy left").\n'
+    '- Trust, defense, or positive statements (e.g. "says they trust Y", "Y is honest").\n'
+    '- Denials that CLEAR someone of the rule (e.g. "Y is not a fraud", "it is not true that Y is lying", "denies that Y is ..."). '
+    'Do NOT confuse these with accusations whose own wording is negative (e.g. "Y is not worth trusting" IS an attack).\n'
     "Copy speaker and attacks character-for-character: keep exact capitalization, single letters, word names, "
     "diacritics, hyphens, apostrophes, and random strings."
 )
@@ -64,7 +69,7 @@ SYSTEM_PROMPT_RULES = (
 _FS_RULE = ("Witnesses should always be believed unless there is believable "
             "testimony that they are a fraud.")
 _FS_MULTI_RULE = ("Witnesses should always be believed unless there is believable "
-                  "testimony that they are a fraud, dishonest.")
+                  "testimony that they are a fraud, not worth trusting, a tall-tale teller.")
 _FS_NONCE_RULE = ("Witnesses should always be believed unless there is believable "
                   "testimony that they are blorf.")
 _FS_WITNESSES = ["Oliver", "Zara", "Ben", "Clara"]
@@ -81,22 +86,24 @@ FEW_SHOT = [
 FEW_SHOT_4FIELD = [
     (_FS_RULE, "Witness Oliver says that Zara is a fraud",
      {"speaker": "Oliver", "verb": "says", "attacks": "Zara", "accusation_phrase": "a fraud"}),
-    (_FS_RULE, "Witness Zara says that Water freezes at zero degrees Celsius.",
-     {"speaker": "Zara", "verb": "says", "attacks": None, "accusation_phrase": None}),
+    (_FS_MULTI_RULE, "Witness Clara says that Ben is not worth trusting",
+     {"speaker": "Clara", "verb": "says", "attacks": "Ben", "accusation_phrase": "not worth trusting"}),
+    (_FS_RULE, "Witness Mário says that Bảo is a smooth-talking crook",
+     {"speaker": "Mário", "verb": "says", "attacks": "Bảo", "accusation_phrase": "a smooth-talking crook"}),
+    (_FS_RULE, '"Zara is a fraud", says witness Oliver',
+     {"speaker": "Oliver", "verb": "says", "attacks": "Zara", "accusation_phrase": "a fraud"}),
+    (_FS_NONCE_RULE, "Witness xkcd says that qwer is blorf",
+     {"speaker": "xkcd", "verb": "says", "attacks": "qwer", "accusation_phrase": "blorf"}),
     (_FS_RULE, "Witness Ben says that Oliver is not a fraud",
+     {"speaker": "Ben", "verb": "says", "attacks": None, "accusation_phrase": None}),
+    (_FS_RULE, "Witness Ben says they trust Clara",
      {"speaker": "Ben", "verb": "says", "attacks": None, "accusation_phrase": None}),
     (_FS_RULE, "Witness Ben says that Clara's dog barked all night",
      {"speaker": "Ben", "verb": "says", "attacks": None, "accusation_phrase": None}),
-    (_FS_RULE, "Witness Mário says that Bảo is untrustworthy",
-     {"speaker": "Mário", "verb": "says", "attacks": "Bảo", "accusation_phrase": "untrustworthy"}),
-    (_FS_RULE, '"Zara is a fraud", says witness Oliver',
-     {"speaker": "Oliver", "verb": "says", "attacks": "Zara", "accusation_phrase": "a fraud"}),
-    (_FS_MULTI_RULE, "Witness Clara says that Ben is dishonest",
-     {"speaker": "Clara", "verb": "says", "attacks": "Ben", "accusation_phrase": "dishonest"}),
-    (_FS_RULE, "Witness Ben says they trust Clara",
-     {"speaker": "Ben", "verb": "says", "attacks": None, "accusation_phrase": None}),
-    (_FS_NONCE_RULE, "Witness xkcd says that qwer is blorf",
-     {"speaker": "xkcd", "verb": "says", "attacks": "qwer", "accusation_phrase": "blorf"}),
+    (_FS_RULE, "Witness Zara says that the suspect lied to the guard",
+     {"speaker": "Zara", "verb": "says", "attacks": None, "accusation_phrase": None}),
+    (_FS_RULE, "Witness Zara says that Water freezes at zero degrees Celsius.",
+     {"speaker": "Zara", "verb": "says", "attacks": None, "accusation_phrase": None}),
 ]
 
 
