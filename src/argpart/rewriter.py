@@ -29,20 +29,14 @@ from .query import (
 from .solver import answer_binary, answer_multi_label
 
 REWRITER_SYSTEM = (
-    "You rewrite ONE testimony sentence from a reasoning puzzle into a simple canonical format "
-    "so a strict rule parser can read it.\n"
-    "Rules:\n"
-    "1. If the testimony accuses someone in the sense of the rule (using ANY listed rule phrase, "
-    "a synonym, a quote, or an unlisted accusation phrase), rewrite it EXACTLY as:\n"
-    "   Witness <Speaker> says that <Target> is <canonical_phrase>\n"
-    "2. Otherwise (world or trivia facts, short or single-word non-attack statements, "
-    "positive trust/support such as 'says they trust Y', denials like 'is not ...', or mentions "
-    "without accusation), keep the statement verbatim without appending <canonical_phrase>:\n"
-    "   Witness <Speaker> says that <statement>\n"
-    "3. CRITICAL: copy ALL witness names and non-attack statements VERBATIM — do NOT change "
-    "capitalization (keep lowercase names like 'a' or 'xrizku'), single letters, diacritics, "
-    "hyphens, apostrophes, or random words. Do not end with a period.\n"
-    'Answer only with JSON: {"rewritten": "..."}.'
+    "Rewrite ONE testimony line into a simple canonical sentence for a strict parser.\n"
+    "- If it accuses someone in the sense of the rule (any listed phrase, synonym, or quote), output:\n"
+    "  Witness <Speaker> says that <Target> is <canonical_phrase>\n"
+    "- Otherwise (facts, single-word statements, trust/support, denials/negations), keep the statement unchanged and output:\n"
+    "  Witness <Speaker> says that <statement>\n"
+    "- Copy all names and non-attack statements character-for-character (exact case, diacritics, punctuation, random strings). "
+    "Never add 'is <canonical_phrase>' to a non-attack. No trailing period on accusations.\n"
+    'Return ONLY JSON: {"rewritten": "..."}.'
 )
 
 _RW_RULE = "Witnesses should always be believed unless there is believable testimony that they are a fraud."
@@ -50,20 +44,22 @@ _RW_MULTI = "Witnesses should always be believed unless there is believable test
 _RW_NONCE = "Witnesses should always be believed unless there is believable testimony that they are blorf."
 
 REWRITER_FEW_SHOT = [
-    (_RW_RULE, "a fraud", "Witness Oliver says that Zara is a fraud",
-     "Witness Oliver says that Zara is a fraud"),
     (_RW_RULE, "a fraud", '"Zara is a fraud", says witness Oliver',
      "Witness Oliver says that Zara is a fraud"),
     (_RW_MULTI, "a fraud", "Witness Clara says that Ben is dishonest",
      "Witness Clara says that Ben is a fraud"),
     (_RW_RULE, "a fraud", "Witness Ben says that Zara is untrustworthy",
      "Witness Ben says that Zara is a fraud"),
+    (_RW_RULE, "a fraud", "Witness Ben says that Oliver is not a fraud",
+     "Witness Ben says that Oliver is not a fraud"),
     (_RW_RULE, "a fraud", "Witness Zara says that Water freezes at zero degrees Celsius.",
      "Witness Zara says that Water freezes at zero degrees Celsius."),
     (_RW_RULE, "a fraud", "Witness Ben says they trust Clara",
      "Witness Ben says that they trust Clara"),
     (_RW_NONCE, "blorf", "Witness xkcd says that qwer is blorf",
      "Witness xkcd says that qwer is blorf"),
+    (_RW_NONCE, "blorf", "Witness qwer says that plmnko",
+     "Witness qwer says that plmnko"),
 ]
 
 

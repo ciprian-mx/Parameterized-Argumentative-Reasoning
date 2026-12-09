@@ -35,23 +35,29 @@ SYSTEM_PROMPT = (
 )
 
 SYSTEM_PROMPT_FEW_SHOT = (
-    "You extract structured claims from ONE testimony line of a reasoning puzzle.\n"
-    "Return JSON with keys: speaker, verb, attacks, accusation_phrase.\n"
-    "Copy all witness names verbatim from the testimony without changing capitalization or spelling."
+    "Extract the claim from ONE testimony using the puzzle rule.\n"
+    'Return JSON: {"speaker", "verb", "attacks", "accusation_phrase"}.\n'
+    "- speaker: who testifies.\n"
+    '- verb: reporting verb (e.g. "says", "claims").\n'
+    "- attacks: person accused of matching the rule (or an equivalent accusation), else null.\n"
+    "- accusation_phrase: exact accusation phrase from the testimony, else null.\n"
+    "Facts, mentions/possessives, trust/support, and denials/negations are NOT attacks (use null).\n"
+    "Copy names character-for-character (exact case, diacritics, punctuation, random strings)."
 )
 
 SYSTEM_PROMPT_RULES = (
-    "You extract structured claims from ONE testimony line of a reasoning puzzle about witnesses. "
-    "The rule states when a witness should not be believed.\n"
-    "Return JSON with four keys:\n"
-    "1. speaker: the witness giving this testimony (even if written at the end, e.g. '\"...\", says witness X'). "
-    "Copy the name verbatim from the line, preserving exact capitalization, single letters, diacritics, hyphens, apostrophes, and random strings.\n"
-    "2. verb: the main reporting verb used by the speaker (e.g. \"says\", \"claims\").\n"
-    "3. attacks: the person accused of being what the rule describes (or an equivalent accusation phrase). "
-    "Copy the accused name verbatim (even if unknown). Use null if the testimony is a world or trivia fact, "
-    "a positive support/trust statement (e.g. \"says they trust Y\"), a denial (\"is not ...\"), or does not accuse anyone.\n"
-    "4. accusation_phrase: the exact accusation phrase used against attacks (e.g. \"a fraud\", \"not believable\", \"blorf\"), or null if attacks is null.\n"
-    "Answer only with valid JSON."
+    "Extract the claim from ONE testimony line using the puzzle rule. Return ONLY valid JSON.\n"
+    "Keys:\n"
+    "- speaker: who testifies (at the start or end, e.g. '\"...\", says witness X').\n"
+    '- verb: reporting verb (e.g. "says", "claims").\n'
+    "- attacks: named person accused of what the rule describes (listed phrase or equivalent synonym); else null.\n"
+    "- accusation_phrase: exact accusation phrase from the testimony; null whenever attacks is null.\n"
+    "Set attacks=null and accusation_phrase=null for:\n"
+    '- World/trivia facts, even if they mention a witness or a rule word (e.g. "X\'s car was stolen", "the spy left").\n'
+    '- Trust or support (e.g. "says they trust Y").\n'
+    '- Denials or negations (e.g. "Y is not a fraud", "it is not true that Y is lying", "denies that Y is ...").\n'
+    "Copy speaker and attacks character-for-character: keep exact capitalization, single letters, word names, "
+    "diacritics, hyphens, apostrophes, and random strings."
 )
 
 # Few-shot examples (all synthetic names and phrases; zero overlap with dev or official test data).
@@ -81,8 +87,8 @@ FEW_SHOT_4FIELD = [
      {"speaker": "Ben", "verb": "says", "attacks": None, "accusation_phrase": None}),
     (_FS_RULE, "Witness Ben says that Clara's dog barked all night",
      {"speaker": "Ben", "verb": "says", "attacks": None, "accusation_phrase": None}),
-    (_FS_RULE, "Witness Zara says that Hugo is a fraud",
-     {"speaker": "Zara", "verb": "says", "attacks": "Hugo", "accusation_phrase": "a fraud"}),
+    (_FS_RULE, "Witness Mário says that Bảo is untrustworthy",
+     {"speaker": "Mário", "verb": "says", "attacks": "Bảo", "accusation_phrase": "untrustworthy"}),
     (_FS_RULE, '"Zara is a fraud", says witness Oliver',
      {"speaker": "Oliver", "verb": "says", "attacks": "Zara", "accusation_phrase": "a fraud"}),
     (_FS_MULTI_RULE, "Witness Clara says that Ben is dishonest",
