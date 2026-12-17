@@ -1,0 +1,231 @@
+% PART 2027 System Description Paper (ACL 4-page format, non-anonymous)
+% Upload main.tex, custom.bib, and figures/*.pdf to Overleaf alongside acl.sty and acl_natbib.bst.
+\documentclass[11pt]{article}
+
+% Non-anonymous ACL style (PART 2027 guidelines: anonymization is not required)
+\usepackage{acl}
+
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{inconsolata}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{enumitem}
+
+\setlist[itemize]{leftmargin=1.05em, itemsep=1pt, topsep=2pt, parsep=0pt}
+
+\title{Archeology at PART 2027: Decoupling Local Testimony Extraction\\from Grounded Argumentation Semantics}
+
+% Add co-authors with \And if applicable
+\author{Ciprian-Minodor Mitoceanu \\
+  University of Bucharest \\
+  \texttt{ciprian-minodor.mitoceanu@s.unibuc.ro}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We present \textbf{Archeology} for the PART 2027 shared task on Parameterized Argumentative Reasoning. Rather than prompting a small open-weight LLM to resolve deep defeat chains end-to-end, we decouple local extraction from formal deduction. Our pipeline segments each puzzle, prompts unmodified \texttt{Qwen/Qwen3.5-4B} (4.66B parameters, Apache 2.0) under greedy schema-constrained JSON decoding to extract one \texttt{(speaker, attacks)} edge per testimony, aligns names back to exact surface spans, and solves both Task~1 (binary) and Task~2 (multi-label) via an iterative fixed-point grounded-semantics solver. Run strictly from frozen pre-test commit \texttt{917843e} with zero fine-tuning, Archeology scores \textbf{1.000} on Set~1 (both tasks), \textbf{0.983} macro-F1 / \textbf{0.961} strict accuracy on Set~2, and ranks \textbf{\#5/45} compliant runs on Task~2 Set~3 (\textbf{0.828} strict; \textbf{\#3} Mean F1 at \textbf{0.960}) and \textbf{\#11/45} on Task~1 Set~3 (\textbf{0.874} macro-F1). Error analysis isolates nonce-token overflow in Stage-2 query fallback and scale-compounded name copying as the main bottlenecks, addressed in post-submission ablations via 4-field extraction and sentence rewriting.
+\end{abstract}
+
+\section{Introduction}
+
+Testing whether language models perform faithful logical reasoning rather than surface pattern matching is difficult when defeat chains grow deep and prompt phrasing shifts. PART 2027 \citep{part2027overview} operationalizes this via natural-language puzzles grounded in abstract argumentation frameworks \citep{dung1995acceptability,steging2025parameterized} across \textbf{Task~1} (binary believability of a queried statement) and \textbf{Task~2} (multi-label set of believable witnesses).
+
+Deterministic parsers solve training templates exactly but fail under unseen templates, verbs, phrases, or names, while end-to-end LLMs degrade sharply with chain depth and shuffled testimonies \citep{steging2025parameterized}. Following neuro-symbolic pipelines that pair LLM parsing with symbolic solvers \citep{pan-etal-2023-logic}, we restrict the LLM to extracting one local edge per testimony and delegate global inference to an exact grounded-semantics solver.
+
+Our contributions are fourfold:
+\begin{itemize}
+  \item \textbf{Zero-training neuro-symbolic pipeline:} Off-the-shelf 4.66B extraction with 6 synthetic examples, free-string decoding, and edit-distance alignment reaches \textbf{\#5/45} on Task~2 Set~3 (\textbf{0.828} strict, $+0.471$ over median; \textbf{\#3} Mean F1 at \textbf{0.960}).
+  \item \textbf{Strict pre-test discipline:} Fourteen of 59 runs were excluded from ranking (4 test-adjusted solvers, 10 oversized models); freezing commit \texttt{917843e} ensured full compliance.
+  \item \textbf{Dual-generator validation:} Paired stress and graph-first synthetic suites (4,423 audited puzzles, 14 mutation checks) exposed phrasing blind spots pre-release.
+  \item \textbf{Mechanistic diagnostics:} We trace the Set~3 Task~1/Task~2 gap to 147 nonce-query context overflows and report post-submission 4-field and sentence-rewriter ablations.
+\end{itemize}
+
+\section{Background}
+
+Each PART puzzle presents a credibility rule (\emph{``Witnesses should always be believed unless there is believable testimony that they are $\langle$phrase$\rangle$''}), testimonies, and a question \citep{part2027overview}. Witnesses $A$ and attacks $R \subseteq A \times A$ form an argumentation framework \citep{dung1995acceptability}: under grounded semantics, an argument is \textsc{in} iff all attackers are \textsc{out}, and \textsc{out} iff some attacker is \textsc{in} (unique extension on acyclic graphs).
+
+The 3,000 training puzzles are acyclic (5--73 witnesses, median 32; query depth 1--49, median 13; 41 attack phrases; 474 names; 50\% chain / 50\% star; 62.5\% \texttt{"no"}; 75\% of attacks follow their target). Three 1,000-puzzle test sets escalate difficulty: Set~1 matches training; Set~2 scales to 314 witnesses (median 141 testimonies, 4.4$\times$ train; depth $\le$250) with 99\% unseen international names; Set~3 reaches 464 testimonies across five 200-puzzle shift blocks (quoted speaker-last lines, 1--4-phrase rules, trivia distractors, all-nonce strings, and trust lines). Task~1 uses macro-F1 (secondary: accuracy) and Task~2 uses case/order-insensitive strict accuracy (secondary: mean item F1); official ranks follow Set~3 primary scores.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.92\textwidth]{figures/fig1_architecture.pdf}
+  \caption{Submitted neuro-symbolic pipeline (frozen commit \texttt{917843e}, \texttt{--mode llm}). Each distinct testimony is extracted locally by \texttt{Qwen/Qwen3.5-4B} under constrained JSON decoding, aligned to its surface span, assembled into $G=(A,R)$, and solved via iterative grounded semantics.}
+  \label{fig:arch}
+\end{figure*}
+
+\section{System Description}
+
+Figure~\ref{fig:arch} illustrates Run~1 (commit \texttt{917843e}, \texttt{--mode llm}). No regex parser extracts edges (an exception-only fallback triggered 0 times across all 3,000 test puzzles).
+
+\paragraph{1. Layout-Agnostic Segmentation.}
+Instead of matching fixed templates, \texttt{segment()} locates the question via explicit prefixes (\emph{Final question:}, \emph{Question:}) or standalone interrogatives, isolates the rule via credibility keywords, strips answer-format footers and short headings, and treats remaining lines as testimonies. Lines from \texttt{binary\_prompt} and \texttt{multi\_label\_prompt} are unioned and deduplicated so every unique testimony runs once.
+
+\paragraph{2. Per-Testimony LLM Extraction.}
+Given the rule ($\le$1,500 chars) and one testimony ($\le$4,000 chars), \texttt{Qwen/Qwen3.5-4B} \citep{qwen35blog} runs greedily ($T=0.0$, \texttt{enable\_thinking=False}) to output \texttt{speaker} and \texttt{attacks} (\texttt{null} for facts, defenses, or denials). Six synthetic few-shot examples (disjoint names \emph{Oliver, Zara, Ben, Clara, Hugo}; rule \emph{``a fraud''}) demonstrate attacks, facts, denials, role prefixes, possessives, and non-witness targets.
+
+We constrain \textbf{only JSON syntax, not name values} (\texttt{\{"speaker": string, "attacks": string|null\}}). Our bake-off showed that enum-constraining names caused 5/6 \texttt{Qwen3.5-4B} errors: on non-witness distractors (429 occurrences across 137/298 dev puzzles), the enum forced substitution with the nearest witness (\emph{Liza} $\to$ \emph{Lizbeth}). Free strings eliminate forced hallucinations.
+
+\paragraph{3. Name Alignment and Grounding.}
+To fix spelling normalizations (\emph{Janiah} $\to$ \emph{Janiyah}, \emph{Greyson} $\to$ \emph{Grayson}), \texttt{clean\_name()} strips role nouns, possessives, and trailing periods (keeping initials like \emph{A.~B.} and titles like \emph{John Jr.}), and \texttt{align\_to\_line()} snaps non-verbatim names to the closest $k$-word span ($k \in \{n-1,n,n+1\}$) within Levenshtein distance $\le \max(1, \lfloor |s|/4 \rfloor)$, preferring capitalized spans on ties. Without test-time \texttt{witnesses}, $A$ is the case-insensitively deduplicated speaker set; speakers absent from their line are dropped (\texttt{speaker\_not\_in\_line}), non-witness targets become non-attacks (\texttt{target\_not\_witness}), and self-attacks require $\ge 2$ speaker mentions (\texttt{self\_attack\_dropped} otherwise).
+
+\paragraph{4. Grounded Solver \& 5. Query Resolution.}
+Iterative fixed-point propagation labels nodes \textsc{in} (all attackers \textsc{out}) or \textsc{out} (any attacker \textsc{in}) until convergence; cycle nodes remain \textsc{undec} (not believed). Task~2 returns all \textsc{in} witnesses. For Task~1, we strip question scaffolding (\emph{can we / can it be believed that}) and match queried statement $S$ to \texttt{binary\_prompt} lines via token containment $|S \cap L|/|S|$. A unique full match with $|S|\ge 2$ is confident; we gather all lines asserting the same claim and answer \texttt{"yes"} iff \emph{any} speaker is \textsc{in}. Uncertain matches (including $|S|=1$) trigger Stage~2: the same LLM selects a line index via constrained enum over top candidates within 10,000 characters (\texttt{MAX\_FALLBACK\_CHARS}). Unresolved queries default to \texttt{"no"} (62.5\% train majority).
+
+\section{Experimental Setup}
+
+\paragraph{Compliance and Pre-Test Suites.}
+We compared three Apache-2.0 models ($\le$8B total parameters): \texttt{Qwen/Qwen3.5-4B} (4.66B incl.\ vision encoder), \texttt{Qwen/Qwen3-4B-Instruct-2507} (4.02B) \citep{yang2025qwen3}, and \texttt{Qwen/Qwen3.5-2B} (2.27B). Run~1 used solely unmodified \texttt{Qwen/Qwen3.5-4B} (no ensemble, fine-tuning, or closed APIs) from frozen commit \texttt{917843e}.\footnote{Code: \url{https://github.com/ciprian-mx/Parameterized-Argumentative-Reasoning} (commit \texttt{917843e}).}
+
+Development used a stratified 298-puzzle dev split (seed 13, $P(\text{yes})=0.372$), 6 shifted OOD sets (200 puzzles each: Steging templates, alternate verbs, synonyms/denials, hard/word names, fact mentions, 80--150-witness graphs), and paired 19-axis suites: a text-edit \emph{stress suite} (1,820 puzzles) and an independent graph-first \emph{synthetic suite} (2,603 puzzles, with plain twins for paired McNemar tests and a \texttt{huge} axis of 533--987 witnesses, median depth $>$500). Gold answers were cross-checked by a characteristic-function solver and audited against 14 injected mutation bug types (100\% caught).
+
+\paragraph{Inference Infrastructure.}
+We served \texttt{Qwen/Qwen3.5-4B} with \texttt{vLLM 0.34.0} \citep{kwon2023efficient} (\texttt{language\_model\_only=True}, \texttt{max\_model\_len=4096}, \texttt{max\_tokens=64}, \texttt{seed=0}, prefix caching, SHA-256 JSONL cache) on 1$\times$ NVIDIA A100-SXM4-80GB (\texttt{max\_num\_seqs=512}), completing 471,866 cached calls (471,813 Stage-1 + 53 Stage-2) in 191.5 min ($\sim$48--52 prompts/s). Automated validation of \texttt{Archeology\_1.jsonl} (3,000 rows) passed with 0 errors and 0 warnings.
+
+\begin{table*}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4.6pt}
+\begin{tabular}{lcccccccccc}
+\toprule
+& \multicolumn{5}{c}{\textbf{Task 1 (Binary: Macro-F1 / Acc.)}} & \multicolumn{5}{c}{\textbf{Task 2 (Multi-label: Strict Acc. / Mean F1)}} \\
+\cmidrule(lr){2-6} \cmidrule(lr){7-11}
+\textbf{System / Summary} & \textbf{Rank} & \textbf{Set 1} & \textbf{Set 2} & \textbf{Set 3 F1\,(Acc.)} & \textbf{All} & \textbf{Rank} & \textbf{Set 1} & \textbf{Set 2} & \textbf{Set 3 Str.\,(F1)} & \textbf{All} \\
+\midrule
+\textbf{Archeology (Run 1, \texttt{917843e})} & 11 / 45 & \textbf{1.000} & 0.983 & 0.874\,(0.909) & 0.956 & \textbf{5 / 45} & \textbf{1.000} & 0.961 & 0.828\,(\textbf{0.960}) & 0.930 \\
+\midrule
+Top-1 ranked (\texttt{spIRIT}, Run 1) & 1 / 45 & 1.000 & 1.000 & 0.985\,(0.989) & 0.995 & 1 / 45 & 1.000 & 0.999 & 0.978\,(0.995) & 0.992 \\
+Top-2 ranked (\texttt{SampleSizeOne}) & 2 / 45 & 1.000 & 1.000 & 0.967\,(0.975) & 0.989 & 2 / 45 & 1.000 & 1.000 & 0.934\,(0.982) & 0.978 \\
+Ranked median (45 runs, 22 teams) & -- & 1.000 & 0.969 & 0.723\,(0.792) & 0.890 & -- & 1.000 & 0.908 & 0.357\,(0.738) & 0.757 \\
+\bottomrule
+\end{tabular}
+\caption{Official PART 2027 leaderboard (27 teams, 59 runs: 45 compliant ranked, 14 non-compliant unranked). Archeology ranks \#5 in Task~2 strict (\#3 Mean F1 at 0.960) and \#11 in Task~1 (\#9 unique compliant team). Secondary Set~3 metrics are in parentheses.}
+\label{tab:official}
+\end{table*}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.98\textwidth]{figures/fig2_leaderboard.pdf}
+  \caption{Official leaderboard across all 59 runs. (a)~On Task~2 Set~3, Archeology lies on the upper-right frontier (\#5 strict, \#3 Mean F1 among compliant runs), beating all 10 oversized runs on Mean F1. (b)~Graceful degradation across Set~1 $\to$ Set~2 $\to$ Set~3 vs.\ ranked medians and Task~2 IQR.}
+  \label{fig:leaderboard}
+\end{figure*}
+
+\section{Results and Analysis}
+
+\subsection{Official Test-Set Results}
+
+Table~\ref{tab:official} and Figure~\ref{fig:leaderboard} report official scores. Archeology solves \textbf{Set~1} perfectly (\textbf{1.000 / 1.000}) and maintains \textbf{0.983} Task~1 macro-F1 / \textbf{0.961} Task~2 strict accuracy on \textbf{Set~2} (4.4$\times$ scale, 99\% unseen names). On \textbf{Set~3}, Archeology ranks \textbf{\#5/45} compliant runs (\#5/22 teams) on Task~2 strict (\textbf{0.828}, $+0.471$ over median 0.357) and achieves the \textbf{\#3 highest Set~3 Mean F1} (\textbf{0.960})---behind only \texttt{spIRIT} (0.995) and \texttt{SampleSizeOne} (0.982), and beating all 10 unranked oversized runs (max 0.950). On Task~1 Set~3, it scores \textbf{0.874} macro-F1 (\textbf{0.909} accuracy, \#11 / \#9 unique team), $+0.151$ over median (0.723).
+
+\subsection{Pre-Test Model Selection and Ablations}
+
+Table~\ref{tab:pretest} details pre-test ablations. In the bake-off (30 dev puzzles, 1,051 testimonies, 25 probes), \texttt{Qwen3.5-4B} led on every metric and was the only checkpoint to pass all negation probes (4/4 vs.\ 1/4 and 0/4). Offline re-scoring of 67,744 raw OOD testimonies (59 errors, 99.91\% line accuracy) showed \texttt{align\_to\_line()} repairs spelling normalizations cleanly, lifting \texttt{dev} to \textbf{1.000} and \texttt{large} (80--150 witnesses) from 0.945 to \textbf{0.995} perfect graphs (\textbf{1.000} T1 F1, \textbf{0.995} T2 strict). End-to-end without gold witnesses, our pipeline scored \textbf{1.000 / 1.000} across all 1,498 dev + OOD puzzles, whereas the regex parser fell to 0.000--0.005 Task~2 strict on 4/6 OOD axes.
+
+\begin{table}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.8pt}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Experiment / Model} & \textbf{Probes} & \textbf{Perf.\ G.} & \textbf{T1 F1} & \textbf{T2 Str.} \\
+\midrule
+\multicolumn{5}{l}{\emph{Model bake-off (30 dev puzzles + 25 probes, v0 enum)}} \\
+Qwen3.5-2B (2.27B) & 0.72\,(0/4 neg) & 0.433 & 0.824 & 0.600 \\
+Qwen3-4B-Inst (4.02B) & 0.84\,(1/4 neg) & 0.433 & 0.824 & 0.600 \\
+\textbf{Qwen3.5-4B (4.66B)} & \textbf{1.00}\,(4/4 neg) & \textbf{0.867} & \textbf{0.966} & \textbf{0.900} \\
+\midrule
+\multicolumn{5}{l}{\emph{Name alignment (Qwen3.5-4B, free strings, offline re-score)}} \\
+dev (298), no / +align & -- & .987/\textbf{1.00} & .996/\textbf{1.00} & .990/\textbf{1.00} \\
+large (200), no / +align & -- & .945/\textbf{.995} & .976/\textbf{1.00} & .955/\textbf{.995} \\
+\midrule
+\multicolumn{5}{l}{\emph{End-to-end dev + 6 OOD sets (1,498 puzzles, no witness list)}} \\
+Regex parser + solver & -- & -- & .381--1.0 & .000--1.0 \\
+\textbf{LLM + solver (ours)} & -- & \textbf{1.000} & \textbf{1.000} & \textbf{1.000} \\
+\bottomrule
+\end{tabular}
+\caption{Pre-test ablations establishing model choice, free-string decoding with alignment, and OOD robustness (0 errors on 1,498 puzzles).}
+\label{tab:pretest}
+\end{table}
+
+On the pre-test 19-axis dual suites (Figure~\ref{fig:robust}a; Dec~4 full run, with post-audit replay lifting \texttt{questions} T1 $0.980\!\to\!1.000$ and \texttt{cycles} T2 $0.020\!\to\!0.170$ in \texttt{917843e}), our solver scaled exactly to \texttt{huge} (\textbf{1.000 / 1.000} on 533--987 witnesses) and reached 0.94--1.00 on \texttt{vocabulary}, \texttt{noise}, \texttt{negation}, and \texttt{reported}. Comparing independent generators uncovered phrasing blind spots: \texttt{content} dropped from 0.980 (stress) to 0.420 (synthetic; McNemar $p=6.9\times 10^{-18}$ vs.\ plain twins), alongside \texttt{hardnames} (0.970 vs.\ 0.860, $p=1.2\times 10^{-4}$) and \texttt{decoys} (0.990 vs.\ 0.870, $p=2.4\times 10^{-4}$). Out-of-scope multi-line, coref, multi-target, and invented-verb axes scored 0.00--0.11 by design.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.98\textwidth]{figures/fig3_robustness.pdf}
+  \caption{(a)~Pre-test dual-suite Task~2 strict accuracy (\texttt{Qwen3.5-4B}): exact scaling to 987 witnesses (\texttt{huge}), while independent generators expose phrasing gaps (*). (b)~Post-submission ablation (350 dev-derived puzzles, 103,760 calls): 4-field extraction solves \texttt{multiphrase} (1.00); LLM rewriting reaches 1.00 on all 6 other axes.}
+  \label{fig:robust}
+\end{figure*}
+
+\subsection{Error Analysis on Official Test Sets}
+
+Table~\ref{tab:flags} logs Run~1 diagnostic flags (0 crash, segmentation, generation, or solver errors across 3,000 puzzles). Three mechanisms explain nearly all errors:
+
+\begin{table}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{4.0pt}
+\begin{tabular}{lcccccc}
+\toprule
+\textbf{Set} & \textbf{Yes} & \textbf{Align} & \textbf{Non-W} & \textbf{Spk!} & \textbf{Q-Unc} & \textbf{Q-Miss} \\
+\midrule
+Set 1 & 0.376 & 7 & 500 & 0 & 0 & 0 \\
+Set 2 & 0.140 & 214 & 513 & 50 & 0 & 1 \\
+Set 3 & 0.218 & 437 & 614 & 163 & 200 & 147 \\
+\bottomrule
+\end{tabular}
+\caption{Puzzle-level flags in Run~1 (\texttt{917843e}, $n=1{,}000$/set; 0 crash/solver errors). \emph{Align}: \texttt{name\_aligned}; \emph{Non-W}: \texttt{target\_not\_witness}; \emph{Spk!}: \texttt{speaker\_not\_in\_line}; \emph{Q-Unc}: \texttt{query\_uncertain}; \emph{Q-Miss}: \texttt{query\_not\_found}.}
+\label{tab:flags}
+\end{table}
+
+\paragraph{1. Nonce Tokenization Overflow (Task~1, Set~3).}
+Table~\ref{tab:flags} explains Archeology's \#5 Task~2 vs.\ \#11 Task~1 gap. On Set~2, all 1,000 queries matched confidently (\texttt{Q-Unc=0}; the lone \texttt{Q-Miss} had its speaker dropped by \texttt{Spk!}). On Set~3, \texttt{Q-Unc} fired on all 200 Block~B4 single-token nonce facts (e.g., \emph{``gohdxwst''}) via our $|S|\ge 2$ guard. Stage~2 packed candidates up to 10,000 chars assuming $\sim$4 chars/token, but random 6--8-letter gibberish splits into 1.5--2 chars/token, pushing \textbf{147/200} prompts past \texttt{max\_model\_len=4096}. vLLM skipped them, defaulting Task~1 to \texttt{"no"} (\texttt{Q-Miss=147}) while leaving Task~2 unaffected. Token-budgeting Stage~2 or trusting unique exact single-token matches removes this bottleneck.
+
+\paragraph{2. Scale Compounding and Name Copying.}
+On 200--357-witness graphs, one bad name breaks exact-set accuracy ($p=0.999 \Rightarrow p^{300}\!\approx\!0.74$), explaining why Set~3 reaches \textbf{0.960} Mean F1 (\#3) yet \textbf{0.828} strict. Alignment repaired \textbf{214} Set~2 and \textbf{437} Set~3 puzzles; remaining \texttt{Spk!} drops (50 Set~2, 163 Set~3) stem from 2-char transpositions on 6-letter nonce names (Levenshtein 2 $>$ threshold 1) and Unicode NFD diacritic decomposition (e.g., Vietnamese \emph{Thao} with hook-above \texttt{U+1EA3} emitted as 2 codepoints vs.\ 1 precomposed character).
+
+\paragraph{3. Multi-Phrase Rules (Set~3 B2).}
+Where rules list 1--4 phrases alongside occasional unlisted near-synonyms, 2-field extraction can miss rare idiomatic edges and faces semantic-vs.-strict-listed ambiguity.
+
+\subsection{Post-Submission Ablations}
+
+Conducted strictly \emph{after} freezing \texttt{917843e} (official results unchanged), we compared four extraction variants on a 7-axis dev-derived suite (350 puzzles, 20,752 testimonies/strategy, 103,760 calls; Table~\ref{tab:post}, Figure~\ref{fig:robust}b) mirroring clean, quoted, multi-phrase, trivia, nonce, trust, and 100--220-witness hard-name shifts.
+
+\begin{table}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3.0pt}
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Strategy} & \textbf{Multi.} & \textbf{Nonce} & \textbf{HardN.} & \textbf{7-Ax T2} & \textbf{6-Ax T2} \\
+\midrule
+2-field (\texttt{917843e}) & 0.960 & 0.980 & 0.960 & 0.986 & 0.990 \\
+4-field \texttt{few\_shot} & \textbf{1.000} & 0.960 & 0.960 & \textbf{0.989} & 0.987 \\
+4-field \texttt{rules} (0-shot) & \textbf{1.000} & 0.940 & 0.940 & 0.983 & 0.980 \\
+4-field \texttt{few\_shot\_rules} & \textbf{1.000} & 0.940 & 0.940 & 0.983 & 0.980 \\
+LLM \texttt{rewriter} & 0.560 & \textbf{1.000} & \textbf{1.000} & 0.937 & \textbf{1.000} \\
+\bottomrule
+\end{tabular}
+\caption{Post-submission dev-derived ablation (Task~2 strict accuracy, 50 puzzles/axis; \emph{6-Ax} excludes \texttt{multiphrase}). Across all 103,760 calls, every strategy had \textbf{0} hallucinated edges.}
+\label{tab:post}
+\end{table}
+
+Across all 103,760 calls, \textbf{zero hallucinated edges} occurred (\texttt{edge\_precision=1.000}), and every strategy scored 1.000 on clean, quoted, trivia, and trust axes. Extending JSON to 4 fields (\texttt{speaker, verb, attacks, accusation\_phrase}) lifted \texttt{multiphrase} from 0.960 to \textbf{1.000} (both semantic and strict listed filtering at 1.000), while 100\% of its \texttt{hard\_names\_scale} graph errors (6/6 \texttt{few\_shot}, 9/9 \texttt{few\_shot\_rules}) traced to NFD/NFC mismatch on Vietnamese \emph{Thao} (\texttt{U+1EA3}). Strikingly, an \textbf{LLM sentence rewriter} canonicalizing lines to \emph{``Witness $X$ says that $Y$ is $\langle P\rangle$''} achieved \textbf{300/300 (1.000)} perfect graphs across all 6 non-multiphrase axes---including \texttt{nonce\_all} and \texttt{hard\_names\_scale}---confirming full-sentence copying resists isolated-field BPE corruption. Its \texttt{multiphrase} drop (0.560; 33/50 puzzles, 155 missed edges) came from collapsing multi-phrase headers to one phrase. Post-hoc NFKD folding, Damerau-Levenshtein alignment, and multi-phrase header retention resolved these failure modes in unit tests.
+
+\section{Conclusion}
+
+Decoupling local testimony extraction (unmodified 4.66B \texttt{Qwen3.5-4B}, 6 synthetic examples, edit-distance alignment) from exact grounded-semantics solving yields strong, depth-invariant reasoning under strict pre-test compliance: \textbf{1.000} on Set~1, \textbf{0.983 / 0.961} on Set~2, and \textbf{\#5} on Task~2 Set~3 (\textbf{0.828} strict, \textbf{\#3} Mean F1 at \textbf{0.960}).
+
+\paragraph{Limitations and Future Work.}
+Per-line extraction cannot resolve cross-sentence coreference, multi-target clauses, or paragraph narratives without context windows, and inference scales linearly with testimonies ($\sim$472k calls, 3.2h on one A100). Future work includes token-budgeted query matching, NFKD/Damerau alignment, combining sentence rewriting with 4-field multi-phrase extraction, and direct-LLM depth-scaling comparisons.
+
+\section*{Acknowledgments}
+We thank Sergiu Nisioi (University of Bucharest) for supervision and guidance, and the PART 2027 organizers for running the shared task.
+
+\bibliography{custom}
+
+\end{document}
