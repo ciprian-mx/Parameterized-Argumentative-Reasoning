@@ -12,6 +12,7 @@
 \usepackage{microtype}
 \usepackage{inconsolata}
 \usepackage{graphicx}
+\graphicspath{{figures/}{./}}
 \usepackage{booktabs}
 \usepackage{amsmath}
 \usepackage{amssymb}
@@ -55,7 +56,7 @@ The 3,000 training puzzles are acyclic (5--73 witnesses, median 32; query depth 
 
 \begin{figure*}[t]
   \centering
-  \includegraphics[width=0.92\textwidth]{figures/fig1_architecture.pdf}
+  \includegraphics[width=0.92\textwidth]{fig1_architecture.pdf}
   \caption{Submitted neuro-symbolic pipeline (frozen commit \texttt{917843e}, \texttt{--mode llm}). Each distinct testimony is extracted locally by \texttt{Qwen/Qwen3.5-4B} under constrained JSON decoding, aligned to its surface span, assembled into $G=(A,R)$, and solved via iterative grounded semantics.}
   \label{fig:arch}
 \end{figure*}
@@ -111,7 +112,7 @@ Ranked median (45 runs, 22 teams) & -- & 1.000 & 0.969 & 0.723\,(0.792) & 0.890 
 
 \begin{figure*}[t]
   \centering
-  \includegraphics[width=0.98\textwidth]{figures/fig2_leaderboard.pdf}
+  \includegraphics[width=0.98\textwidth]{fig2_leaderboard.pdf}
   \caption{Official leaderboard across all 59 runs. (a)~On Task~2 Set~3, Archeology lies on the upper-right frontier (\#5 strict, \#3 Mean F1 among compliant runs), beating all 10 oversized runs on Mean F1. (b)~Graceful degradation across Set~1 $\to$ Set~2 $\to$ Set~3 vs.\ ranked medians and Task~2 IQR.}
   \label{fig:leaderboard}
 \end{figure*}
@@ -156,7 +157,7 @@ On the pre-test 19-axis dual suites (Figure~\ref{fig:robust}a; Dec~4 full run, w
 
 \begin{figure*}[t]
   \centering
-  \includegraphics[width=0.98\textwidth]{figures/fig3_robustness.pdf}
+  \includegraphics[width=0.98\textwidth]{fig3_robustness.pdf}
   \caption{(a)~Pre-test dual-suite Task~2 strict accuracy (\texttt{Qwen3.5-4B}): exact scaling to 987 witnesses (\texttt{huge}), while independent generators expose phrasing gaps (*). (b)~Post-submission ablation (350 dev-derived puzzles, 103,760 calls): 4-field extraction solves \texttt{multiphrase} (1.00); LLM rewriting reaches 1.00 on all 6 other axes.}
   \label{fig:robust}
 \end{figure*}
